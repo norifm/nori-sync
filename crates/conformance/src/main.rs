@@ -16,7 +16,7 @@ use std::pin::Pin;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use client::{Check, Client, Got, http_get, room_name};
-use nori_sync_room::{Answer, Kind, Refusal, Replaces, Request, RequestKind, SECRET_LEN, To};
+use nori_sync_room::{Answer, Kind, Limits, Refusal, Replaces, Request, RequestKind, SECRET_LEN, To};
 use sha2::Digest;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
@@ -269,11 +269,12 @@ async fn keep_alive(o: &Options) -> Check {
 async fn kept_copy(o: &Options) -> Check {
     let name = room_name();
     let (right, wrong) = ([3u8; SECRET_LEN], [4u8; SECRET_LEN]);
-    let (mut a, wa) = Client::join(&o.base, &name, Kind::Group).await?;
+    let (mut a, _) = Client::join(&o.base, &name, Kind::Group).await?;
     let (mut b, wb) = Client::join(&o.base, &name, Kind::Group).await?;
     a.expect(Answer::Joined(wb.you)).await?;
     ensure(a.kept().await?.is_none(), || "a new group room has a kept copy".into())?;
-    let blob = vec![0xC5; wa.max_frame as usize - 1 - SECRET_LEN];
+    // The largest copy a server with the default limits keeps: larger than a frame.
+    let blob = vec![0xC5; Limits::default().max_kept as usize];
     a.send(Request::KeptPut { secret: &right, blob: &blob }).await?;
     a.expect(Answer::Done(RequestKind::KeptPut)).await?;
     ensure(b.kept().await?.as_deref() == Some(&blob[..]), || "the other member reads another copy".into())?;

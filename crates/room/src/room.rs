@@ -178,7 +178,11 @@ impl<'a, P: Platform> Room<'a, P> {
             }
             Pace::Far => return self.drop_member(conn, me, Refusal::TooFast),
         }
-        if frame.len() > self.limits.max_frame as usize {
+        let most = match request {
+            RequestKind::KeptPut | RequestKind::KeptSwap => self.limits.largest_frame(),
+            _ => self.limits.max_frame as usize,
+        };
+        if frame.len() > most {
             return self.refuse(conn, request, Refusal::TooLarge, 0);
         }
         let Some(parsed) = Request::parse(frame) else { return self.drop_member(conn, me, Refusal::BadRequest) };
@@ -247,6 +251,10 @@ impl<'a, P: Platform> Room<'a, P> {
         blob: &[u8],
         now: i64,
     ) -> Result<(), Unavailable> {
+        if blob.len() > self.limits.max_kept as usize {
+            self.refuse(conn, request, Refusal::TooLarge, 0);
+            return Ok(());
+        }
         let Ok(new_secret) = self.secret(conn, request, secret).await? else { return Ok(()) };
         let off = self.p.load(Key::Off).await?.is_some();
         let kept = self.p.load(Key::Kept).await?;

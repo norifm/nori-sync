@@ -7,8 +7,10 @@ const SECOND_US: i64 = 1_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
-    /// Largest frame a member may send, its tag included.
+    /// Largest frame a member may send, its tag included; a kept copy's save may be larger.
     pub max_frame: u32,
+    /// Largest kept copy.
+    pub max_kept: u32,
     pub frames_per_minute: u32,
     pub bytes_per_minute: u32,
     /// Members of a group or a jam room. A meeting room holds two.
@@ -26,6 +28,7 @@ impl Default for Limits {
     fn default() -> Limits {
         Limits {
             max_frame: 65_536,
+            max_kept: 1 << 20,
             frames_per_minute: 240,
             bytes_per_minute: 4 << 20,
             max_members: 20,
@@ -41,8 +44,9 @@ impl Default for Limits {
 type Apply = fn(&mut Limits, u64) -> Option<()>;
 
 /// Each setting's name and how it applies.
-const SETTINGS: [(&str, Apply); 8] = [
+const SETTINGS: [(&str, Apply); 9] = [
     ("NORI_SYNC_MAX_FRAME", |l, v| set(&mut l.max_frame, v).filter(|_| v > 33)),
+    ("NORI_SYNC_MAX_KEPT", |l, v| set(&mut l.max_kept, v)),
     ("NORI_SYNC_FRAMES_PER_MINUTE", |l, v| set(&mut l.frames_per_minute, v)),
     ("NORI_SYNC_BYTES_PER_MINUTE", |l, v| set(&mut l.bytes_per_minute, v)),
     ("NORI_SYNC_MAX_MEMBERS", |l, v| set(&mut l.max_members, v).filter(|_| v >= 2)),
@@ -82,9 +86,9 @@ impl Limits {
         }
     }
 
-    /// The largest kept copy: a frame less the tag and the secret.
-    pub fn max_kept(&self) -> usize {
-        self.max_frame as usize - 1 - crate::SECRET_LEN
+    /// The largest frame a member may send: a kept copy's save with its head, or `max_frame`.
+    pub fn largest_frame(&self) -> usize {
+        (self.max_frame as usize).max(crate::frame::KEPT_SWAP_HEAD + self.max_kept as usize)
     }
 
     pub(crate) const WINDOW_US: i64 = MINUTE_US;
@@ -98,12 +102,16 @@ mod tests {
     fn settings_replace_defaults() {
         let limits = Limits::from_vars(|name| match name {
             "NORI_SYNC_MAX_FRAME" => Some("1000".into()),
+            "NORI_SYNC_MAX_KEPT" => Some("2000".into()),
             "NORI_SYNC_MEETING_SECONDS" => Some(" 3 ".into()),
             "NORI_SYNC_KEPT_SECONDS" => Some("10".into()),
             _ => None,
         })
         .unwrap();
-        assert_eq!(limits, Limits { max_frame: 1000, meeting_lifetime_us: 3 * SECOND_US, kept_lifetime_us: 10 * SECOND_US, ..Limits::default() });
+        assert_eq!(
+            limits,
+            Limits { max_frame: 1000, max_kept: 2000, meeting_lifetime_us: 3 * SECOND_US, kept_lifetime_us: 10 * SECOND_US, ..Limits::default() }
+        );
     }
 
     #[test]

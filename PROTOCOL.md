@@ -54,7 +54,9 @@ Everything except keep-alive is a **binary** frame. The first byte is the frame'
 big-endian. `u16` is 2 bytes, `u32` 4, `i64` 8 (two's complement). Times are microseconds since
 1970-01-01 UTC on the server's clock. `payload` and `blob` are the rest of the frame, possibly empty.
 
-A frame is at most `max_frame` bytes, tag included (65,536 by default, stated in the `welcome`).
+A frame is at most `max_frame` bytes, tag included (65,536 by default, stated in the `welcome`). A
+`kept_put` or `kept_swap` may be larger, by as much as its blob needs (see [The kept copy](#the-kept-copy)),
+and so may the `kept` answer.
 
 ### From a member to the server
 
@@ -119,8 +121,9 @@ jam plays). Every request is a billed incoming message on Cloudflare: never use 
 
 ### The kept copy
 
-A group room can hold one opaque `blob` of at most `max_frame - 33` bytes, the group's encrypted
-profiles. The server sees only its length.
+A group room can hold one opaque `blob` of at most `max_kept` bytes (1 MiB by default), the group's
+encrypted profiles. A larger one is refused `too_large`. The server sees only its length. Clients count
+on the default: the `welcome` does not state it.
 
 - `kept_put` with no copy stored: the server stores the blob and the SHA-256 of `secret`. The secret is
   the write secret from then on; the server never stores it, only its hash.
@@ -171,11 +174,12 @@ not retry at once.
 
 ## Limits
 
-Each admitted connection is told its limits in the `welcome`.
+Each admitted connection is told its limits in the `welcome`, all but the kept copy's.
 
 | Limit | Default | What happens |
 |---|---|---|
-| Frame size | 65,536 bytes | Larger: `refused` `too_large`. Far larger (over 1 MiB): the connection may be closed with 1009 |
+| Frame size | 65,536 bytes | Larger: `refused` `too_large`. Far larger (over 1 MiB, or a kept copy's save past `max_kept`): the connection may be closed with 1009 |
+| Kept copy | 1 MiB | Larger: `refused` `too_large` |
 | Frames per connection per minute | 240 | Over: `refused` `too_fast` with the wait until the minute ends. Twice over: closed with `too_fast` |
 | Bytes per connection per minute | 4 MiB | As for frames |
 | Members per room | 20 (2 in a meeting room) | Closed with `room_full` at connect |

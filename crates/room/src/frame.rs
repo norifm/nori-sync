@@ -7,6 +7,8 @@ use crate::{Kind, Refusal};
 pub const SECRET_LEN: usize = 32;
 /// Length of a kept copy's SHA-256, which a `kept_swap` names.
 pub const HASH_LEN: usize = 32;
+/// The most a `kept_swap` carries before its blob: the tag, the secret, what it replaces and its hash.
+pub(crate) const KEPT_SWAP_HEAD: usize = 1 + SECRET_LEN + 1 + HASH_LEN;
 
 mod tag {
     pub const SEND_ALL: u8 = 0x01;

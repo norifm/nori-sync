@@ -33,6 +33,7 @@ enabled = true
 [vars]
 # The limits, the same names as the self-hosted server's environment (README.md). Unset: the defaults.
 # NORI_SYNC_MAX_FRAME = "65536"
+# NORI_SYNC_MAX_KEPT = "1048576"
 # NORI_SYNC_FRAMES_PER_MINUTE = "240"
 # NORI_SYNC_BYTES_PER_MINUTE = "4194304"
 # NORI_SYNC_MAX_MEMBERS = "20"

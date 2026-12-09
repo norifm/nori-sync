@@ -239,6 +239,26 @@ fn a_frame_over_the_limit_is_refused_and_the_member_stays() {
 }
 
 #[test]
+fn a_kept_copy_may_be_larger_than_a_frame_up_to_its_own_limit() {
+    let mut rig = Rig::with(Limits { max_frame: 100, max_kept: 300, ..Limits::default() });
+    let (a, _) = rig.member(Kind::Group);
+    let secret = [3; SECRET_LEN];
+    let (fits, over) = (vec![7; 300], vec![7; 301]);
+    for (request, refused_kind) in [
+        (Request::KeptPut { secret: &secret, blob: &over }, RequestKind::KeptPut),
+        (Request::KeptSwap { secret: &secret, replaces: Replaces::Nothing, blob: &over }, RequestKind::KeptSwap),
+    ] {
+        rig.send(a, request);
+        assert_eq!(rig.take(a), [refused(refused_kind, Refusal::TooLarge, 0)]);
+    }
+    rig.send(a, Request::KeptSwap { secret: &secret, replaces: Replaces::Nothing, blob: &fits });
+    rig.send(a, Request::KeptGet);
+    assert_eq!(rig.take(a), [Answer::Done(RequestKind::KeptSwap).encode(), Answer::Kept(Some(&fits)).encode()]);
+    rig.send(a, Request::SendAll(&fits));
+    assert_eq!(rig.take(a), [refused(RequestKind::SendAll, Refusal::TooLarge, 0)], "only a copy may pass the frame limit");
+}
+
+#[test]
 fn the_rate_limits_refuse_once_then_close_at_twice() {
     for limits in [Limits { frames_per_minute: 3, ..Limits::default() }, Limits { bytes_per_minute: 30, ..Limits::default() }] {
         let mut rig = Rig::with(limits.clone());

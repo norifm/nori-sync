@@ -41,7 +41,8 @@ for the self-hosted program, `[vars]` in `cloudflare/wrangler.toml` for Cloudfla
 
 | Variable | Default | What |
 |---|---|---|
-| `NORI_SYNC_MAX_FRAME` | 65536 | The largest frame a member may send, in bytes. A kept copy is at most this less 33 |
+| `NORI_SYNC_MAX_FRAME` | 65536 | The largest frame a member may send, in bytes. A kept copy's save may be larger |
+| `NORI_SYNC_MAX_KEPT` | 1048576 | The largest kept copy, in bytes. nori's clients count on the default |
 | `NORI_SYNC_FRAMES_PER_MINUTE` | 240 | Frames per connection per minute. Twice as many close the connection |
 | `NORI_SYNC_BYTES_PER_MINUTE` | 4194304 | Bytes per connection per minute, likewise |
 | `NORI_SYNC_MAX_MEMBERS` | 20 | Members of a group room or a jam room. A meeting room always holds 2 |

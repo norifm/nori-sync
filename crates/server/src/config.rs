@@ -35,7 +35,7 @@ impl Config {
             app_link_fingerprints: nori_sync_room::setting_list(&parse("NORI_SYNC_APP_LINK_FINGERPRINTS", "")),
             app_link_packages: nori_sync_room::setting_list(&parse("NORI_SYNC_APP_LINK_PACKAGES", "")),
             debug_events: switch("NORI_SYNC_DEBUG_EVENTS"),
-            max_websocket_message: (limits.max_frame as usize).max(1 << 20),
+            max_websocket_message: limits.largest_frame().max(1 << 20),
             limits,
         })
     }
