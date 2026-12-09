@@ -66,8 +66,10 @@ A frame is at most `max_frame` bytes, tag included (65,536 by default, stated in
 | `0x04` | `kept_get` | nothing | `kept` |
 | `0x05` | `kept_put` | 32 bytes `secret`, `blob` | `done` (`0x05`) or `refused` |
 | `0x06` | `kept_delete` | 32 bytes `secret` | `done` (`0x06`) or `refused` |
+| `0x07` | `kept_swap` | 32 bytes `secret`, `u8 replaces` (0 nothing stored, 1 a copy, 2 no copy, turning keeping one on), when 1 the copy's 32-byte SHA-256, then `blob` | `done` (`0x07`) or `refused` |
+| `0x08` | `kept_off` | 32 bytes `secret` | `done` (`0x08`) or `refused` |
 
-`kept_get`, `kept_put` and `kept_delete` work only in a group room. In another room, and for any frame
+`kept_get`, `kept_put`, `kept_delete`, `kept_swap` and `kept_off` work only in a group room. In another room, and for any frame
 that does not parse (an unknown tag, a body too short), the server closes the connection with
 `bad_request`. A text frame other than `ping` is also `bad_request`.
 
@@ -126,13 +128,23 @@ profiles. The server sees only its length.
   `refused` `wrong_secret`. A match replaces the blob.
 - `kept_delete`: the same check; a match deletes the blob and the secret's hash, so the next put sets a
   new secret. Deleting when nothing is stored answers `done`.
+- `kept_swap`: a `kept_put` that names what it replaces, so a device never overwrites a copy it did not
+  read. The secret is checked as for `kept_put`. The blob is stored only when `replaces` matches: 0 when
+  nothing is stored and the copy was not turned off, 1 with the SHA-256 of the stored blob, 2 when no
+  blob is stored (turned off or not). Otherwise the answer is `refused` `changed`, or `kept_off` while
+  the copy is turned off: the device reads the copy again, merges it into its own and swaps again.
+- `kept_off`: the secret is checked as for `kept_put`; the blob is deleted and an off marker is stored
+  instead. While it is there, `kept_put` and every `kept_swap` but one with `replaces` 2 are refused
+  `kept_off`, so a device that missed the change does not save the copy again. A `kept_swap` with
+  `replaces` 2 stores its blob and removes the marker. `kept_get` reads nothing while it is off.
 - `kept_get`: needs no secret. Any member of the group room may read it.
-- A copy is deleted 8 weeks after the last time any member connected to the room. While members are
+- A copy, or the off marker, is deleted 8 weeks after the last time any member connected to the room. While members are
   connected it is kept.
 - A group room that never puts a copy stores nothing at all.
 
 The 32-byte secret is the client's choice, for example a key derived from the group key. Two puts at once
-are applied in the order they arrive; the last one wins.
+are applied in the order they arrive; the last one wins. Two swaps naming the same copy: the first is
+stored, the second is refused `changed`. `kept_put` stays for clients that do not swap.
 
 ### Keep-alive
 
@@ -195,6 +207,8 @@ still talk directly) and try again later.
 | 4009 | `too_fast` | `refused`, then close | Over a per-minute limit. The frame was dropped; wait `retry_after_ms` |
 | 4010 | `wrong_secret` | `refused` | A `kept_put` or `kept_delete` with a secret that does not match |
 | 4011 | `no_member` | `refused` | A `send_to` to a member who is not in the room |
+| 4012 | `changed` | `refused` | A `kept_swap` named a copy other than the one stored. Read it again, merge, swap again |
+| 4013 | `kept_off` | `refused` | The group turned its kept copy off: a `kept_put`, or a `kept_swap` that does not turn it on, saves nothing |
 
 The close frame's reason is the code's name, for logs. Standard close codes can also come: 1001 (the
 server is going away), 1006 (the network dropped), 1009 (a frame far too large), 1011 (a server error).

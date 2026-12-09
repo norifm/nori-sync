@@ -385,6 +385,62 @@ fn the_kept_copy_needs_its_secret_to_change() {
 }
 
 #[test]
+fn a_swap_saves_only_over_the_copy_it_names() {
+    use crate::frame::Replaces;
+    use sha2::{Digest, Sha256};
+    let mut rig = Rig::new();
+    let (a, _) = rig.member(Kind::Group);
+    let (b, _) = rig.member(Kind::Group);
+    rig.take(a);
+    let secret = [1; SECRET_LEN];
+    let hash = |blob: &[u8]| -> [u8; 32] { Sha256::digest(blob).into() };
+    rig.send(a, Request::KeptSwap { secret: &secret, replaces: Replaces::Nothing, blob: b"v1" });
+    assert_eq!(rig.take(a), [Answer::Done(RequestKind::KeptSwap).encode()]);
+    let v1 = hash(b"v1");
+    rig.send(a, Request::KeptSwap { secret: &secret, replaces: Replaces::Copy(&v1), blob: b"a2" });
+    // b read v1 too, then saves after a: refused, it reads again and saves over a's.
+    rig.send(b, Request::KeptSwap { secret: &secret, replaces: Replaces::Copy(&v1), blob: b"b2" });
+    rig.send(b, Request::KeptSwap { secret: &secret, replaces: Replaces::Nothing, blob: b"b2" });
+    assert_eq!(rig.take(b), [refused(RequestKind::KeptSwap, Refusal::Changed, 0), refused(RequestKind::KeptSwap, Refusal::Changed, 0)]);
+    let a2 = hash(b"a2");
+    rig.send(b, Request::KeptSwap { secret: &secret, replaces: Replaces::Copy(&a2), blob: b"b3" });
+    rig.send(b, Request::KeptGet);
+    assert_eq!(rig.take(b), [Answer::Done(RequestKind::KeptSwap).encode(), Answer::Kept(Some(b"b3")).encode()]);
+    rig.send(a, Request::KeptSwap { secret: &[2; SECRET_LEN], replaces: Replaces::Copy(&hash(b"b3")), blob: b"evil" });
+    assert_eq!(rig.take(a), [Answer::Done(RequestKind::KeptSwap).encode(), refused(RequestKind::KeptSwap, Refusal::WrongSecret, 0)]);
+}
+
+#[test]
+fn a_copy_turned_off_refuses_every_save_until_it_is_turned_on() {
+    use crate::frame::Replaces;
+    let mut rig = Rig::new();
+    let (a, _) = rig.member(Kind::Group);
+    let (b, _) = rig.member(Kind::Group);
+    rig.take(a);
+    let secret = [1; SECRET_LEN];
+    rig.send(a, Request::KeptPut { secret: &secret, blob: b"v1" });
+    rig.send(a, Request::KeptOff { secret: &secret });
+    assert_eq!(rig.take(a), [Answer::Done(RequestKind::KeptPut).encode(), Answer::Done(RequestKind::KeptOff).encode()]);
+    rig.send(b, Request::KeptGet);
+    // A device that missed it, old or new, saves nothing.
+    rig.send(b, Request::KeptPut { secret: &secret, blob: b"stale" });
+    rig.send(b, Request::KeptSwap { secret: &secret, replaces: Replaces::Nothing, blob: b"stale" });
+    assert_eq!(
+        rig.take(b),
+        [Answer::Kept(None).encode(), refused(RequestKind::KeptPut, Refusal::KeptOff, 0), refused(RequestKind::KeptSwap, Refusal::KeptOff, 0)]
+    );
+    assert!(rig.shell.store.contains_key(&Key::Off) && !rig.shell.store.contains_key(&Key::Kept));
+    rig.send(b, Request::KeptSwap { secret: &secret, replaces: Replaces::Off, blob: b"on again" });
+    rig.send(b, Request::KeptGet);
+    assert_eq!(rig.take(b), [Answer::Done(RequestKind::KeptSwap).encode(), Answer::Kept(Some(b"on again")).encode()]);
+    assert!(!rig.shell.store.contains_key(&Key::Off));
+    rig.send(a, Request::KeptOff { secret: &secret });
+    rig.send(a, Request::KeptDelete { secret: &secret });
+    rig.take(a);
+    assert!(rig.shell.store.is_empty(), "a delete takes the marker too");
+}
+
+#[test]
 fn a_kept_copy_is_deleted_weeks_after_the_last_connection() {
     let mut rig = Rig::new();
     let lifetime = rig.limits.kept_lifetime_us;

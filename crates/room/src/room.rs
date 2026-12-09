@@ -3,7 +3,7 @@
 
 use sha2::{Digest, Sha256};
 
-use crate::frame::{Answer, Request, RequestKind, To, Welcome};
+use crate::frame::{Answer, Replaces, Request, RequestKind, To, Welcome};
 use crate::limits::Limits;
 use crate::platform::{Count, Key, Platform, Unavailable};
 use crate::{Kind, Refusal, VERSION};
@@ -182,7 +182,9 @@ impl<'a, P: Platform> Room<'a, P> {
             return self.refuse(conn, request, Refusal::TooLarge, 0);
         }
         let Some(parsed) = Request::parse(frame) else { return self.drop_member(conn, me, Refusal::BadRequest) };
-        if matches!(parsed, Request::KeptGet | Request::KeptPut { .. } | Request::KeptDelete { .. }) && me.kind != Kind::Group {
+        let kept =
+            matches!(parsed, Request::KeptGet | Request::KeptPut { .. } | Request::KeptDelete { .. } | Request::KeptSwap { .. } | Request::KeptOff { .. });
+        if kept && me.kind != Kind::Group {
             return self.drop_member(conn, me, Refusal::BadRequest);
         }
         let result = match parsed {
@@ -210,7 +212,9 @@ impl<'a, P: Platform> Room<'a, P> {
                 Ok(())
             }
             Request::KeptGet => self.p.load(Key::Kept).await.map(|kept| self.p.send(conn, &Answer::Kept(kept.as_deref()).encode())),
-            Request::KeptPut { secret, blob } => self.put_kept(conn, secret, blob, now).await,
+            Request::KeptPut { secret, blob } => self.put_kept(conn, request, secret, None, blob, now).await,
+            Request::KeptSwap { secret, replaces, blob } => self.put_kept(conn, request, secret, Some(replaces), blob, now).await,
+            Request::KeptOff { secret } => self.kept_off(conn, secret, now).await,
             Request::KeptDelete { secret } => self.delete_kept(conn, secret).await,
         };
         if result.is_err() {
@@ -218,20 +222,69 @@ impl<'a, P: Platform> Room<'a, P> {
         }
     }
 
-    async fn put_kept(&mut self, conn: P::Conn, secret: &[u8], blob: &[u8], now: i64) -> Result<(), Unavailable> {
-        let hash = Sha256::digest(secret);
-        let stored = self.p.load(Key::Secret).await?;
-        if stored.as_deref().is_some_and(|s| !same(s, &hash)) {
-            self.refuse(conn, RequestKind::KeptPut, Refusal::WrongSecret, 0);
+    /// Checks `secret` against the stored one: refused when it differs; Some when none is stored, the
+    /// hash to store once the request succeeds.
+    async fn secret(&mut self, conn: P::Conn, request: RequestKind, secret: &[u8]) -> Result<Result<Option<Vec<u8>>, ()>, Unavailable> {
+        let hash = Sha256::digest(secret).to_vec();
+        Ok(match self.p.load(Key::Secret).await? {
+            Some(stored) if !same(&stored, &hash) => {
+                self.refuse(conn, request, Refusal::WrongSecret, 0);
+                Err(())
+            }
+            Some(_) => Ok(None),
+            None => Ok(Some(hash)),
+        })
+    }
+
+    /// Stores `blob` as the kept copy: a `kept_put` (`replaces` None) over whatever is stored but the off
+    /// marker, a `kept_swap` only over what it names.
+    async fn put_kept(
+        &mut self,
+        conn: P::Conn,
+        request: RequestKind,
+        secret: &[u8],
+        replaces: Option<Replaces<'_>>,
+        blob: &[u8],
+        now: i64,
+    ) -> Result<(), Unavailable> {
+        let Ok(new_secret) = self.secret(conn, request, secret).await? else { return Ok(()) };
+        let off = self.p.load(Key::Off).await?.is_some();
+        let kept = self.p.load(Key::Kept).await?;
+        let fits = match (replaces, &kept) {
+            (Some(Replaces::Off), None) => Ok(()),
+            _ if off => Err(Refusal::KeptOff),
+            (None, _) | (Some(Replaces::Nothing), None) => Ok(()),
+            (Some(Replaces::Copy(hash)), Some(k)) if same(hash, &Sha256::digest(k)) => Ok(()),
+            _ => Err(Refusal::Changed),
+        };
+        if let Err(refusal) = fits {
+            self.refuse(conn, request, refusal, 0);
             return Ok(());
         }
-        if stored.is_none() {
+        if let Some(hash) = new_secret {
             self.p.save(Key::Secret, &hash).await?;
         }
         self.p.save(Key::Kept, blob).await?;
+        if off {
+            self.p.erase(&[Key::Off]).await?;
+        }
         self.p.save(Key::Seen, &now.to_be_bytes()).await?;
         self.p.set_alarm(Some(now + self.limits.kept_lifetime_us)).await?;
-        self.p.send(conn, &Answer::Done(RequestKind::KeptPut).encode());
+        self.p.send(conn, &Answer::Done(request).encode());
+        Ok(())
+    }
+
+    /// Deletes the kept copy and leaves the off marker, kept as long as a copy would be.
+    async fn kept_off(&mut self, conn: P::Conn, secret: &[u8], now: i64) -> Result<(), Unavailable> {
+        let Ok(new_secret) = self.secret(conn, RequestKind::KeptOff, secret).await? else { return Ok(()) };
+        if let Some(hash) = new_secret {
+            self.p.save(Key::Secret, &hash).await?;
+        }
+        self.p.erase(&[Key::Kept]).await?;
+        self.p.save(Key::Off, &[]).await?;
+        self.p.save(Key::Seen, &now.to_be_bytes()).await?;
+        self.p.set_alarm(Some(now + self.limits.kept_lifetime_us)).await?;
+        self.p.send(conn, &Answer::Done(RequestKind::KeptOff).encode());
         Ok(())
     }
 
@@ -242,7 +295,7 @@ impl<'a, P: Platform> Room<'a, P> {
                 return Ok(());
             }
             Some(_) => {
-                self.p.erase(&[Key::Kept, Key::Secret, Key::Seen]).await?;
+                self.p.erase(&Key::COPY).await?;
                 self.p.set_alarm(None).await?;
             }
             None => {}
@@ -292,7 +345,7 @@ impl<'a, P: Platform> Room<'a, P> {
                 return self.p.set_alarm(Some(now + self.limits.kept_lifetime_us)).await;
             }
             if now >= seen + self.limits.kept_lifetime_us {
-                self.p.erase(&[Key::Kept, Key::Secret, Key::Seen]).await?;
+                self.p.erase(&Key::COPY).await?;
                 return self.p.set_alarm(None).await;
             }
             return self.p.set_alarm(Some(seen + self.limits.kept_lifetime_us)).await;

@@ -13,10 +13,14 @@ pub enum Key {
     Seen,
     /// When a meeting room opened, µs, big-endian.
     Opened,
+    /// A group turned its kept copy off: saves are refused until one turns it on again. Empty.
+    Off,
 }
 
 impl Key {
-    pub const ALL: [Key; 4] = [Key::Kept, Key::Secret, Key::Seen, Key::Opened];
+    pub const ALL: [Key; 5] = [Key::Kept, Key::Secret, Key::Seen, Key::Opened, Key::Off];
+    /// What a group room's kept copy leaves in the store.
+    pub const COPY: [Key; 4] = [Key::Kept, Key::Secret, Key::Seen, Key::Off];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -24,6 +28,7 @@ impl Key {
             Key::Secret => "secret",
             Key::Seen => "seen",
             Key::Opened => "opened",
+            Key::Off => "off",
         }
     }
 }

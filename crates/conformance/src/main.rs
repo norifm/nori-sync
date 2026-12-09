@@ -16,7 +16,8 @@ use std::pin::Pin;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use client::{Check, Client, Got, http_get, room_name};
-use nori_sync_room::{Answer, Kind, Refusal, Request, RequestKind, SECRET_LEN, To};
+use nori_sync_room::{Answer, Kind, Refusal, Replaces, Request, RequestKind, SECRET_LEN, To};
+use sha2::Digest;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 struct Options {
@@ -282,6 +283,17 @@ async fn kept_copy(o: &Options) -> Check {
     b.expect(Answer::Refused { request: RequestKind::KeptDelete, refusal: Refusal::WrongSecret, retry_after_ms: 0 }).await?;
     b.send(Request::KeptPut { secret: &right, blob: b"second" }).await?;
     b.expect(Answer::Done(RequestKind::KeptPut)).await?;
+    // A swap saves only over the copy it names; off, nothing saves until a swap turns it on.
+    let first: [u8; 32] = sha2::Sha256::digest(&blob).into();
+    a.send(Request::KeptSwap { secret: &right, replaces: Replaces::Copy(&first), blob: b"late" }).await?;
+    a.expect(Answer::Refused { request: RequestKind::KeptSwap, refusal: Refusal::Changed, retry_after_ms: 0 }).await?;
+    a.send(Request::KeptOff { secret: &right }).await?;
+    a.expect(Answer::Done(RequestKind::KeptOff)).await?;
+    b.send(Request::KeptPut { secret: &right, blob: b"stale" }).await?;
+    b.expect(Answer::Refused { request: RequestKind::KeptPut, refusal: Refusal::KeptOff, retry_after_ms: 0 }).await?;
+    ensure(b.kept().await?.is_none(), || "turned off, yet a copy is there".into())?;
+    b.send(Request::KeptSwap { secret: &right, replaces: Replaces::Off, blob: b"second" }).await?;
+    b.expect(Answer::Done(RequestKind::KeptSwap)).await?;
     a.close().await?;
     b.close().await?;
 

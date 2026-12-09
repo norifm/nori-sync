@@ -26,7 +26,7 @@ There are two ways to run it, from one implementation:
 | Room names | Yes, the name is the room's address | Self-hosted: the file name is the SHA-256 of the name. Cloudflare: Durable Objects are named by it |
 | How many members a room has, when messages pass and how large they are | Yes | No |
 | Message contents | Encrypted by the devices; the server never looks inside | No |
-| A group's kept copy | An encrypted blob and its size | Yes, if the group asked for one: the blob, the SHA-256 of its write secret, and when a member last connected. Deleted 8 weeks after the last connection |
+| A group's kept copy | An encrypted blob and its size | Yes, if the group asked for one: the blob, the SHA-256 of its write secret, and when a member last connected; once the group turns it off, only a marker saying so instead of the blob. Deleted 8 weeks after the last connection |
 | A pairing (meeting) room | | When it opened, for 65 minutes |
 
 It keeps no logs about users. The operator sees counts only: connections, messages and refusals by

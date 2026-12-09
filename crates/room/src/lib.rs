@@ -10,7 +10,7 @@ mod room;
 #[cfg(test)]
 mod tests;
 
-pub use frame::{Answer, Request, RequestKind, SECRET_LEN, To, Welcome};
+pub use frame::{Answer, Replaces, Request, RequestKind, SECRET_LEN, To, Welcome};
 pub use limits::Limits;
 pub use platform::{Count, Key, Platform, Unavailable};
 pub use room::{Member, Room};
@@ -84,10 +84,12 @@ pub enum Refusal {
     TooFast,
     WrongSecret,
     NoMember,
+    Changed,
+    KeptOff,
 }
 
 impl Refusal {
-    pub const ALL: [Refusal; 12] = [
+    pub const ALL: [Refusal; 14] = [
         Refusal::BadRequest,
         Refusal::VersionUnsupported,
         Refusal::WrongKind,
@@ -100,6 +102,8 @@ impl Refusal {
         Refusal::TooFast,
         Refusal::WrongSecret,
         Refusal::NoMember,
+        Refusal::Changed,
+        Refusal::KeptOff,
     ];
 
     /// The WebSocket close code, also the code in a `refused` frame.
@@ -126,6 +130,8 @@ impl Refusal {
             Refusal::TooFast => "too_fast",
             Refusal::WrongSecret => "wrong_secret",
             Refusal::NoMember => "no_member",
+            Refusal::Changed => "changed",
+            Refusal::KeptOff => "kept_off",
         }
     }
 }

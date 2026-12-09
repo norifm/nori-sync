@@ -8,6 +8,7 @@ description = "Checks a running nori sync server against PROTOCOL.md over real W
 
 [dependencies]
 nori-sync-room.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 futures-util.workspace = true

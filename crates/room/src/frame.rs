@@ -3,8 +3,10 @@
 
 use crate::{Kind, Refusal};
 
-/// Length of the write secret a `kept_put` or `kept_delete` carries.
+/// Length of the write secret a `kept_put`, `kept_swap`, `kept_off` or `kept_delete` carries.
 pub const SECRET_LEN: usize = 32;
+/// Length of a kept copy's SHA-256, which a `kept_swap` names.
+pub const HASH_LEN: usize = 32;
 
 mod tag {
     pub const SEND_ALL: u8 = 0x01;
@@ -13,6 +15,8 @@ mod tag {
     pub const KEPT_GET: u8 = 0x04;
     pub const KEPT_PUT: u8 = 0x05;
     pub const KEPT_DELETE: u8 = 0x06;
+    pub const KEPT_SWAP: u8 = 0x07;
+    pub const KEPT_OFF: u8 = 0x08;
 
     pub const WELCOME: u8 = 0x80;
     pub const JOINED: u8 = 0x81;
@@ -28,11 +32,42 @@ mod tag {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request<'a> {
     SendAll(&'a [u8]),
-    SendTo { member: u16, payload: &'a [u8] },
-    Time { t1: i64 },
+    SendTo {
+        member: u16,
+        payload: &'a [u8],
+    },
+    Time {
+        t1: i64,
+    },
     KeptGet,
-    KeptPut { secret: &'a [u8; SECRET_LEN], blob: &'a [u8] },
-    KeptDelete { secret: &'a [u8; SECRET_LEN] },
+    KeptPut {
+        secret: &'a [u8; SECRET_LEN],
+        blob: &'a [u8],
+    },
+    KeptDelete {
+        secret: &'a [u8; SECRET_LEN],
+    },
+    /// Stores `blob` only in place of the copy the member last saw.
+    KeptSwap {
+        secret: &'a [u8; SECRET_LEN],
+        replaces: Replaces<'a>,
+        blob: &'a [u8],
+    },
+    /// Deletes the copy and leaves the off marker, which refuses every save but a [`Replaces::Off`].
+    KeptOff {
+        secret: &'a [u8; SECRET_LEN],
+    },
+}
+
+/// What a `kept_swap` says is stored now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Replaces<'a> {
+    /// Nothing, and no off marker.
+    Nothing,
+    /// The copy with this SHA-256.
+    Copy(&'a [u8; HASH_LEN]),
+    /// No copy: the member turns keeping one on again, over the off marker if there is one.
+    Off,
 }
 
 /// Which request a `done` or `refused` answers: the request's tag.
@@ -44,6 +79,8 @@ pub enum RequestKind {
     KeptGet,
     KeptPut,
     KeptDelete,
+    KeptSwap,
+    KeptOff,
     /// A frame whose tag is none of the above.
     Unknown(u8),
 }
@@ -57,6 +94,8 @@ impl RequestKind {
             tag::KEPT_GET => RequestKind::KeptGet,
             tag::KEPT_PUT => RequestKind::KeptPut,
             tag::KEPT_DELETE => RequestKind::KeptDelete,
+            tag::KEPT_SWAP => RequestKind::KeptSwap,
+            tag::KEPT_OFF => RequestKind::KeptOff,
             other => RequestKind::Unknown(other),
         }
     }
@@ -69,6 +108,8 @@ impl RequestKind {
             RequestKind::KeptGet => tag::KEPT_GET,
             RequestKind::KeptPut => tag::KEPT_PUT,
             RequestKind::KeptDelete => tag::KEPT_DELETE,
+            RequestKind::KeptSwap => tag::KEPT_SWAP,
+            RequestKind::KeptOff => tag::KEPT_OFF,
             RequestKind::Unknown(t) => t,
         }
     }
@@ -90,6 +131,21 @@ impl<'a> Request<'a> {
                 Request::KeptPut { secret, blob }
             }
             tag::KEPT_DELETE if body.len() == SECRET_LEN => Request::KeptDelete { secret: body.first_chunk()? },
+            tag::KEPT_SWAP => {
+                let (secret, rest) = body.split_first_chunk::<SECRET_LEN>()?;
+                let (&replaces, rest) = rest.split_first()?;
+                let (replaces, blob) = match replaces {
+                    0 => (Replaces::Nothing, rest),
+                    1 => {
+                        let (hash, blob) = rest.split_first_chunk::<HASH_LEN>()?;
+                        (Replaces::Copy(hash), blob)
+                    }
+                    2 => (Replaces::Off, rest),
+                    _ => return None,
+                };
+                Request::KeptSwap { secret, replaces, blob }
+            }
+            tag::KEPT_OFF if body.len() == SECRET_LEN => Request::KeptOff { secret: body.first_chunk()? },
             _ => return None,
         })
     }
@@ -118,6 +174,23 @@ impl<'a> Request<'a> {
             }
             Request::KeptDelete { secret } => {
                 out.push(tag::KEPT_DELETE);
+                out.extend_from_slice(*secret);
+            }
+            Request::KeptSwap { secret, replaces, blob } => {
+                out.push(tag::KEPT_SWAP);
+                out.extend_from_slice(*secret);
+                match replaces {
+                    Replaces::Nothing => out.push(0),
+                    Replaces::Copy(hash) => {
+                        out.push(1);
+                        out.extend_from_slice(*hash);
+                    }
+                    Replaces::Off => out.push(2),
+                }
+                out.extend_from_slice(blob);
+            }
+            Request::KeptOff { secret } => {
+                out.push(tag::KEPT_OFF);
                 out.extend_from_slice(*secret);
             }
         }
@@ -307,6 +380,10 @@ mod tests {
             Request::KeptGet,
             Request::KeptPut { secret: &secret, blob: b"blob" },
             Request::KeptDelete { secret: &secret },
+            Request::KeptSwap { secret: &secret, replaces: Replaces::Nothing, blob: b"blob" },
+            Request::KeptSwap { secret: &secret, replaces: Replaces::Copy(&[9; HASH_LEN]), blob: b"" },
+            Request::KeptSwap { secret: &secret, replaces: Replaces::Off, blob: b"blob" },
+            Request::KeptOff { secret: &secret },
         ] {
             assert_eq!(Request::parse(&request.encode()), Some(request.clone()));
         }
