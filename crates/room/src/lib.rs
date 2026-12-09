@@ -170,20 +170,27 @@ pub const INVITE_PAGE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inli
 /// The Android app the invite page and app links open.
 pub const ANDROID_PACKAGE: &str = "dev.nori.music";
 
-/// `/.well-known/assetlinks.json` for nori's Android app signed with the certificates `fingerprints`
-/// (SHA-256, hex with colons); None when there are none or one is not of that form.
-pub fn asset_links(fingerprints: &[String]) -> Option<String> {
+/// `/.well-known/assetlinks.json` for nori's Android apps `packages` (none: [`ANDROID_PACKAGE`]) signed
+/// with the certificates `fingerprints` (SHA-256, hex with colons); None when there are no fingerprints or
+/// a fingerprint or package name is not of its form.
+pub fn asset_links(packages: &[String], fingerprints: &[String]) -> Option<String> {
     let valid = |f: &String| f.len() == 95 && f.split(':').all(|b| b.len() == 2 && b.bytes().all(|c| c.is_ascii_hexdigit()));
-    if fingerprints.is_empty() || !fingerprints.iter().all(valid) {
+    let package = |p: &String| {
+        p.split('.').all(|part| part.starts_with(|c: char| c.is_ascii_alphabetic()) && part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
+    };
+    if fingerprints.is_empty() || !fingerprints.iter().all(valid) || !packages.iter().all(package) {
         return None;
     }
     let list = fingerprints.iter().map(|f| format!("\"{}\"", f.to_ascii_uppercase())).collect::<Vec<_>>().join(",");
-    Some(format!(
-        "[{{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{{\"namespace\":\"android_app\",\"package_name\":\"{ANDROID_PACKAGE}\",\"sha256_cert_fingerprints\":[{list}]}}}}]"
-    ))
+    let default = [ANDROID_PACKAGE.to_string()];
+    let packages = if packages.is_empty() { &default[..] } else { packages };
+    let statements = packages.iter().map(|p| {
+        format!("{{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{{\"namespace\":\"android_app\",\"package_name\":\"{p}\",\"sha256_cert_fingerprints\":[{list}]}}}}")
+    });
+    Some(format!("[{}]", statements.collect::<Vec<_>>().join(",")))
 }
 
-/// The fingerprints in a setting: separated by commas or spaces.
-pub fn fingerprints(setting: &str) -> Vec<String> {
+/// The values in a list setting (fingerprints, packages): separated by commas or spaces.
+pub fn setting_list(setting: &str) -> Vec<String> {
     setting.split([',', ' ']).filter(|f| !f.is_empty()).map(str::to_string).collect()
 }

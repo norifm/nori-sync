@@ -39,8 +39,11 @@ enabled = true
 # NORI_SYNC_MEETING_SECONDS = "300"
 # NORI_SYNC_MEETING_CLOSED_SECONDS = "3600"
 # NORI_SYNC_KEPT_SECONDS = "4838400"
-# SHA-256 fingerprints of the certificates nori's Android app is signed with, for app links.
-# NORI_SYNC_APP_LINK_FINGERPRINTS = "AB:CD:..."
+# SHA-256 fingerprints of the certificates nori's Android app is signed with, for app links: nori's
+# release key, which also signs the nightly and the F-Droid build (F-Droid ships the release's own APK).
+NORI_SYNC_APP_LINK_FINGERPRINTS = "2A:2F:52:E4:36:01:09:05:62:B2:20:B3:72:B4:DD:99:7D:CA:0C:A4:FA:01:C1:E6:8B:66:56:19:34:8E:11:CA"
+# The Android apps those links open. Unset: dev.nori.music alone.
+NORI_SYNC_APP_LINK_PACKAGES = "dev.nori.music,dev.nori.music.nightly"
 
 # The conformance suite's server (tools/conformance.sh cloudflare), run only locally with `wrangler dev`.
 [env.test]

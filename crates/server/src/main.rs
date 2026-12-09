@@ -94,7 +94,7 @@ async fn invite_page() -> Response {
 }
 
 async fn asset_links(State(server): State<Arc<Server>>) -> Response {
-    match nori_sync_room::asset_links(&server.config.app_link_fingerprints) {
+    match nori_sync_room::asset_links(&server.config.app_link_packages, &server.config.app_link_fingerprints) {
         Some(json) => ([(header::CONTENT_TYPE, "application/json")], json).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }

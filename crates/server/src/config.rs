@@ -13,6 +13,8 @@ pub struct Config {
     /// Behind a reverse proxy: the client's address is the last `X-Forwarded-For` entry.
     pub trust_proxy: bool,
     pub app_link_fingerprints: Vec<String>,
+    /// The Android apps app links open; none: nori's.
+    pub app_link_packages: Vec<String>,
     /// Writes a line for each event a room handles, for the conformance suite.
     pub debug_events: bool,
     pub limits: Limits,
@@ -30,7 +32,8 @@ impl Config {
             port: parse("NORI_SYNC_PORT", "8080").parse().map_err(|_| "NORI_SYNC_PORT is not a port")?,
             data: PathBuf::from(parse("NORI_SYNC_DATA", "data")),
             trust_proxy: switch("NORI_SYNC_TRUST_PROXY"),
-            app_link_fingerprints: nori_sync_room::fingerprints(&parse("NORI_SYNC_APP_LINK_FINGERPRINTS", "")),
+            app_link_fingerprints: nori_sync_room::setting_list(&parse("NORI_SYNC_APP_LINK_FINGERPRINTS", "")),
+            app_link_packages: nori_sync_room::setting_list(&parse("NORI_SYNC_APP_LINK_PACKAGES", "")),
             debug_events: switch("NORI_SYNC_DEBUG_EVENTS"),
             max_websocket_message: (limits.max_frame as usize).max(1 << 20),
             limits,

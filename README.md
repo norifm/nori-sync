@@ -50,6 +50,7 @@ for the self-hosted program, `[vars]` in `cloudflare/wrangler.toml` for Cloudfla
 | `NORI_SYNC_MEETING_CLOSED_SECONDS` | 3600 | How long a closed meeting room refuses connections |
 | `NORI_SYNC_KEPT_SECONDS` | 4838400 | How long a kept copy outlives the last connection to its room (8 weeks) |
 | `NORI_SYNC_APP_LINK_FINGERPRINTS` | | SHA-256 fingerprints of the certificates nori's Android app is signed with, separated by commas. When set, `/.well-known/assetlinks.json` lets the app open `https://<server>/jam` links directly |
+| `NORI_SYNC_APP_LINK_PACKAGES` | dev.nori.music | The Android apps those links open, separated by commas: a build of your own under another id |
 
 The new-rooms limit is generous on purpose: a carrier or a campus puts thousands of people behind one
 address. The limits per connection and per room do the real work.

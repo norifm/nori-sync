@@ -18,8 +18,8 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         "/" => text(nori_sync_room::ABOUT),
         "/jam" => invite_page(),
         "/.well-known/assetlinks.json" => {
-            let fingerprints = env.var("NORI_SYNC_APP_LINK_FINGERPRINTS").map(|v| nori_sync_room::fingerprints(&v.to_string())).unwrap_or_default();
-            match nori_sync_room::asset_links(&fingerprints) {
+            let list = |name: &str| env.var(name).map(|v| nori_sync_room::setting_list(&v.to_string())).unwrap_or_default();
+            match nori_sync_room::asset_links(&list("NORI_SYNC_APP_LINK_PACKAGES"), &list("NORI_SYNC_APP_LINK_FINGERPRINTS")) {
                 Some(json) => {
                     let mut response = Response::ok(json)?;
                     response.headers_mut().set("Content-Type", "application/json")?;

@@ -248,8 +248,8 @@ So an app receives `nori://jam?s=<server>&k=<key>[&...]`, the same query as toda
 (`/nori/jam#s=...&k=...`). A client accepts both the page link and the `nori://jam` link.
 
 When the server is configured with Android app-link fingerprints (see the README), it also serves
-`/.well-known/assetlinks.json` for `dev.nori.music`. An app that declares `https://<server>/jam` as a
-verified app link then opens such links directly, without the page.
+`/.well-known/assetlinks.json` for `dev.nori.music`, or the packages it is configured with. An app that
+declares `https://<server>/jam` as a verified app link then opens such links directly, without the page.
 
 ## Other paths
 

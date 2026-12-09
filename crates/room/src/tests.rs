@@ -563,12 +563,19 @@ fn refusal_codes_read_back() {
 }
 
 #[test]
-fn asset_links_name_the_app_and_only_well_formed_fingerprints() {
+fn asset_links_name_the_apps_and_only_well_formed_fingerprints() {
     let good = ["ab"; 32].join(":");
-    let json = asset_links(&fingerprints(&format!("{good}, {good}"))).unwrap();
+    let json = asset_links(&[], &setting_list(&format!("{good}, {good}"))).unwrap();
     assert!(json.contains("\"package_name\":\"dev.nori.music\""), "{json}");
     assert_eq!(json.matches(&good.to_ascii_uppercase()).count(), 2, "{json}");
+    let json = asset_links(&setting_list("dev.nori.music, dev.nori.music.nightly"), std::slice::from_ref(&good)).unwrap();
+    let names: Vec<_> = json.split("\"package_name\":\"").skip(1).map(|rest| rest.split('"').next().unwrap()).collect();
+    assert_eq!(names, ["dev.nori.music", "dev.nori.music.nightly"], "{json}");
+    assert_eq!(json.matches(&good.to_ascii_uppercase()).count(), 2, "each app with the key: {json}");
     for bad in ["", "ab:cd", &format!("{}:\"x", ["ab"; 31].join(":"))] {
-        assert_eq!(asset_links(&fingerprints(bad)), None, "{bad}");
+        assert_eq!(asset_links(&[], &setting_list(bad)), None, "{bad}");
+    }
+    for bad in ["dev.nori\"", "dev..nori", "1dev.nori"] {
+        assert_eq!(asset_links(&[bad.to_string()], std::slice::from_ref(&good)), None, "{bad}");
     }
 }
