@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
+use futures_util::SinkExt;
 use nori_sync_room::{Kind, PING, PONG, Refusal};
 use tokio::sync::mpsc;
 
@@ -48,7 +49,12 @@ pub async fn run(
                 }
                 Some(Ok(Message::Text(_))) => _ = rooms.send(Event::Text { room, conn }).await,
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
-                Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+                Some(Ok(Message::Close(_))) => {
+                    // Reading Close queues the reply. Flush it before dropping the socket.
+                    let _ = socket.flush().await;
+                    break;
+                }
+                Some(Err(_)) | None => break,
             },
             outgoing = queue.recv() => match outgoing {
                 Some(Out::Frame(frame)) => {

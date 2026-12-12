@@ -10,6 +10,7 @@ description = "The self-hosted nori sync server: every room in one process"
 nori-sync-room.workspace = true
 tokio.workspace = true
 axum.workspace = true
+futures-util.workspace = true
 sha2.workspace = true
 
 [lints]

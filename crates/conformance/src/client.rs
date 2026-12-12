@@ -145,9 +145,15 @@ impl Client {
     }
 
     pub async fn close(mut self) -> Check {
-        self.ws.close(None).await.map_err(|e| format!("close failed: {e}"))?;
-        while let Ok(Some(Ok(_))) = tokio::time::timeout(PROMPT, self.ws.next()).await {}
-        Ok(())
+        let frame = CloseFrame { code: 1000.into(), reason: "bye".into() };
+        self.ws.close(Some(frame)).await.map_err(|e| format!("close failed: {e}"))?;
+        loop {
+            match self.next().await? {
+                Got::Closed(Some(1000)) => return Ok(()),
+                Got::Closed(code) => return Err(format!("expected a normal WebSocket close, got {code:?}")),
+                _ => continue,
+            }
+        }
     }
 }
 

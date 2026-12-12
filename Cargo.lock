@@ -344,6 +344,7 @@ name = "nori-sync-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-util",
  "nori-sync-room",
  "sha2",
  "tokio",
