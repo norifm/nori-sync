@@ -22,7 +22,7 @@ use rooms::{Counts, Rooms};
 /// What every request handler shares.
 struct Server {
     config: Config,
-    rooms: mpsc::UnboundedSender<rooms::Event>,
+    rooms: mpsc::Sender<rooms::Event>,
     counts: Arc<Counts>,
     /// Each connection holds a clone; shutting down waits until all are dropped.
     open: mpsc::Sender<()>,
@@ -46,7 +46,7 @@ fn main() {
 async fn serve(config: Config) -> std::io::Result<()> {
     let counts = Arc::new(Counts::default());
     let rooms = Rooms::load(&config, counts.clone())?;
-    let (events, inbox) = mpsc::unbounded_channel();
+    let (events, inbox) = mpsc::channel(rooms::QUEUE);
     let event_loop = tokio::spawn(rooms.run(inbox));
     let (open, mut all_closed) = mpsc::channel(1);
     let listener = tokio::net::TcpListener::bind((config.bind, config.port)).await?;
@@ -61,7 +61,7 @@ async fn serve(config: Config) -> std::io::Result<()> {
         .with_state(server.clone());
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(shutdown_signal()).await?;
     // Tell every member the server is going away, then give their connections a moment to close.
-    let _ = events.send(rooms::Event::Shutdown);
+    let _ = events.send(rooms::Event::Shutdown).await;
     drop(server);
     let _ = tokio::time::timeout(std::time::Duration::from_secs(5), all_closed.recv()).await;
     event_loop.abort();

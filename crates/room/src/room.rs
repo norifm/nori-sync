@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 
 use crate::frame::{Answer, Replaces, Request, RequestKind, To, Welcome};
 use crate::limits::Limits;
-use crate::platform::{Count, Key, Platform, Unavailable};
+use crate::platform::{Alarm, Count, Key, Platform, Unavailable};
 use crate::{Kind, Refusal, VERSION};
 
 /// What travels with a connection: its member number and its use of the rate limits.
@@ -92,13 +92,17 @@ impl<'a, P: Platform> Room<'a, P> {
     }
 
     async fn admit(&mut self, conn: P::Conn, kind: Kind, address: &str) -> Result<(), Refusal> {
-        let others: Vec<(P::Conn, Member)> = self.members().into_iter().filter(|(c, _)| *c != conn).collect();
+        let others = self.members();
         let now = self.p.now_us();
         let unavailable = |_: Unavailable| Refusal::Unavailable;
-        let opened = self.load_time(Key::Opened).await.map_err(unavailable)?;
-        let seen = self.load_time(Key::Seen).await.map_err(unavailable)?;
-        let existing = others.first().map(|(_, m)| m.kind).or(opened.map(|_| Kind::Meeting)).or(seen.map(|_| Kind::Group));
-        if existing.is_some_and(|k| k != kind) {
+        let active = others.first().map(|(_, m)| m.kind);
+        if active.is_some_and(|k| k != kind) {
+            return Err(Refusal::WrongKind);
+        }
+        // A live room already knows its kind. Only the matching lifetime can need a refresh.
+        let opened = if active.is_none() || kind == Kind::Meeting { self.load_time(Key::Opened).await.map_err(unavailable)? } else { None };
+        let seen = if (active.is_none() && opened.is_none()) || kind == Kind::Group { self.load_time(Key::Seen).await.map_err(unavailable)? } else { None };
+        if (opened.is_some() && kind != Kind::Meeting) || (seen.is_some() && kind != Kind::Group) {
             return Err(Refusal::WrongKind);
         }
         if opened.is_some_and(|o| now >= o + self.limits.meeting_lifetime_us) {
@@ -115,18 +119,19 @@ impl<'a, P: Platform> Room<'a, P> {
                 let opened = match opened {
                     Some(opened) => opened,
                     None => {
-                        self.p.save(Key::Opened, &now.to_be_bytes()).await.map_err(unavailable)?;
-                        self.p.set_alarm(Some(now + self.limits.meeting_lifetime_us)).await.map_err(unavailable)?;
+                        self.p
+                            .commit(&[(Key::Opened, &now.to_be_bytes())], &[], Alarm::At(now + self.limits.meeting_lifetime_us))
+                            .await
+                            .map_err(unavailable)?;
                         now
                     }
                 };
                 Some(opened + self.limits.meeting_lifetime_us)
             }
             Kind::Group => {
-                // Use keeps a kept copy; written at most eight times per lifetime.
-                if seen.is_some_and(|s| now - s >= self.limits.kept_lifetime_us / 8) {
-                    self.p.save(Key::Seen, &now.to_be_bytes()).await.map_err(unavailable)?;
-                    self.p.set_alarm(Some(now + self.limits.kept_lifetime_us)).await.map_err(unavailable)?;
+                if seen.is_some() {
+                    let alarm = self.copy_alarm(now).await.map_err(unavailable)?;
+                    self.p.commit(&[(Key::Seen, &now.to_be_bytes())], &[], alarm).await.map_err(unavailable)?;
                 }
                 None
             }
@@ -194,15 +199,17 @@ impl<'a, P: Platform> Room<'a, P> {
         let result = match parsed {
             Request::SendAll(payload) => {
                 let message = Answer::Message { from: me.number, to: To::Everyone, payload }.encode();
-                for (c, _) in self.members().into_iter().filter(|(c, _)| *c != conn) {
-                    self.p.send(c, &message);
+                for c in self.p.connections() {
+                    if c != conn && self.p.member(c).is_some_and(|m| !m.gone) {
+                        self.p.send(c, &message);
+                    }
                 }
                 self.p.count(Count::Message);
                 Ok(())
             }
             Request::SendTo { member, payload } => {
-                match self.members().into_iter().find(|(c, m)| m.number == member && *c != conn) {
-                    Some((c, _)) => {
+                match self.p.connections().into_iter().find(|&c| c != conn && self.p.member(c).is_some_and(|m| !m.gone && m.number == member)) {
+                    Some(c) => {
                         self.p.send(c, &Answer::Message { from: me.number, to: To::You, payload }.encode());
                         self.p.count(Count::Message);
                     }
@@ -257,7 +264,7 @@ impl<'a, P: Platform> Room<'a, P> {
         }
         let Ok(new_secret) = self.secret(conn, request, secret).await? else { return Ok(()) };
         let off = self.p.load(Key::Off).await?.is_some();
-        let kept = self.p.load(Key::Kept).await?;
+        let kept = if replaces.is_some() { self.p.load(Key::Kept).await? } else { None };
         let fits = match (replaces, &kept) {
             (Some(Replaces::Off), None) => Ok(()),
             _ if off => Err(Refusal::KeptOff),
@@ -269,15 +276,7 @@ impl<'a, P: Platform> Room<'a, P> {
             self.refuse(conn, request, refusal, 0);
             return Ok(());
         }
-        if let Some(hash) = new_secret {
-            self.p.save(Key::Secret, &hash).await?;
-        }
-        self.p.save(Key::Kept, blob).await?;
-        if off {
-            self.p.erase(&[Key::Off]).await?;
-        }
-        self.p.save(Key::Seen, &now.to_be_bytes()).await?;
-        self.p.set_alarm(Some(now + self.limits.kept_lifetime_us)).await?;
+        self.save_copy(new_secret, (Key::Kept, blob), if off { &[Key::Off] } else { &[] }, now).await?;
         self.p.send(conn, &Answer::Done(request).encode());
         Ok(())
     }
@@ -285,15 +284,32 @@ impl<'a, P: Platform> Room<'a, P> {
     /// Deletes the kept copy and leaves the off marker, kept as long as a copy would be.
     async fn kept_off(&mut self, conn: P::Conn, secret: &[u8], now: i64) -> Result<(), Unavailable> {
         let Ok(new_secret) = self.secret(conn, RequestKind::KeptOff, secret).await? else { return Ok(()) };
-        if let Some(hash) = new_secret {
-            self.p.save(Key::Secret, &hash).await?;
-        }
-        self.p.erase(&[Key::Kept]).await?;
-        self.p.save(Key::Off, &[]).await?;
-        self.p.save(Key::Seen, &now.to_be_bytes()).await?;
-        self.p.set_alarm(Some(now + self.limits.kept_lifetime_us)).await?;
+        self.save_copy(new_secret, (Key::Off, &[]), &[Key::Kept], now).await?;
         self.p.send(conn, &Answer::Done(RequestKind::KeptOff).encode());
         Ok(())
+    }
+
+    /// An earlier alarm will read the new deadline. A failed alarm can run out of retries.
+    async fn copy_alarm(&mut self, now: i64) -> Result<Alarm, Unavailable> {
+        let deadline = now + self.limits.kept_lifetime_us;
+        Ok(match self.p.alarm_at_us().await? {
+            Some(at) if at <= deadline => Alarm::Keep,
+            _ => Alarm::At(deadline),
+        })
+    }
+
+    async fn save_copy(&mut self, new_secret: Option<Vec<u8>>, value: (Key, &[u8]), erase: &[Key], now: i64) -> Result<(), Unavailable> {
+        match new_secret {
+            Some(hash) => {
+                let seen = now.to_be_bytes();
+                let put = [value, (Key::Secret, &hash), (Key::Seen, &seen)];
+                self.p.commit(&put, erase, Alarm::At(now + self.limits.kept_lifetime_us)).await
+            }
+            None => {
+                let alarm = self.copy_alarm(now).await?;
+                self.p.commit(&[value], erase, alarm).await
+            }
+        }
     }
 
     async fn delete_kept(&mut self, conn: P::Conn, secret: &[u8]) -> Result<(), Unavailable> {
@@ -303,8 +319,7 @@ impl<'a, P: Platform> Room<'a, P> {
                 return Ok(());
             }
             Some(_) => {
-                self.p.erase(&Key::COPY).await?;
-                self.p.set_alarm(None).await?;
+                self.p.commit(&[], &Key::COPY, Alarm::Clear).await?;
             }
             None => {}
         }
@@ -332,10 +347,6 @@ impl<'a, P: Platform> Room<'a, P> {
         if let Some(opened) = self.load_time(Key::Opened).await? {
             let closes = opened + self.limits.meeting_lifetime_us;
             let forgotten = closes + self.limits.meeting_closed_us;
-            if now >= forgotten {
-                self.p.erase(&Key::ALL).await?;
-                return self.p.set_alarm(None).await;
-            }
             if now >= closes {
                 for (c, mut m) in self.members() {
                     m.gone = true;
@@ -343,22 +354,23 @@ impl<'a, P: Platform> Room<'a, P> {
                     self.p.count(Count::Left);
                     self.p.close(c, Refusal::RoomClosed);
                 }
-                return self.p.set_alarm(Some(forgotten)).await;
+                if now >= forgotten {
+                    return self.p.commit(&[], &Key::ALL, Alarm::Clear).await;
+                }
+                return self.p.commit(&[], &[], Alarm::At(forgotten)).await;
             }
-            return self.p.set_alarm(Some(closes)).await;
+            return self.p.commit(&[], &[], Alarm::At(closes)).await;
         }
         if let Some(seen) = self.load_time(Key::Seen).await? {
             if !self.members().is_empty() {
-                self.p.save(Key::Seen, &now.to_be_bytes()).await?;
-                return self.p.set_alarm(Some(now + self.limits.kept_lifetime_us)).await;
+                return self.p.commit(&[(Key::Seen, &now.to_be_bytes())], &[], Alarm::At(now + self.limits.kept_lifetime_us)).await;
             }
             if now >= seen + self.limits.kept_lifetime_us {
-                self.p.erase(&Key::COPY).await?;
-                return self.p.set_alarm(None).await;
+                return self.p.commit(&[], &Key::COPY, Alarm::Clear).await;
             }
-            return self.p.set_alarm(Some(seen + self.limits.kept_lifetime_us)).await;
+            return self.p.commit(&[], &[], Alarm::At(seen + self.limits.kept_lifetime_us)).await;
         }
-        self.p.set_alarm(None).await
+        self.p.commit(&[], &[], Alarm::Clear).await
     }
 
     fn refuse(&mut self, conn: P::Conn, request: RequestKind, refusal: Refusal, retry_after_ms: u32) {

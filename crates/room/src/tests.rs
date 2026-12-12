@@ -32,6 +32,7 @@ struct Shell {
     rooms_allowed: Option<u32>,
     store_broken: bool,
     counts: Vec<Count>,
+    writes: Vec<(Vec<Key>, Alarm)>,
 }
 
 impl Platform for Shell {
@@ -61,16 +62,24 @@ impl Platform for Shell {
     async fn load(&mut self, key: Key) -> Result<Option<Vec<u8>>, Unavailable> {
         if self.store_broken { Err(Unavailable) } else { Ok(self.store.get(&key).cloned()) }
     }
-    async fn save(&mut self, key: Key, value: &[u8]) -> Result<(), Unavailable> {
-        self.store.insert(key, value.to_vec());
-        Ok(())
+    async fn alarm_at_us(&mut self) -> Result<Option<i64>, Unavailable> {
+        Ok(self.alarm)
     }
-    async fn erase(&mut self, keys: &[Key]) -> Result<(), Unavailable> {
-        keys.iter().for_each(|k| _ = self.store.remove(k));
-        Ok(())
-    }
-    async fn set_alarm(&mut self, at_us: Option<i64>) -> Result<(), Unavailable> {
-        self.alarm = at_us;
+
+    async fn commit(&mut self, put: &[(Key, &[u8])], erase: &[Key], alarm: Alarm) -> Result<(), Unavailable> {
+        if self.store_broken {
+            return Err(Unavailable);
+        }
+        self.writes.push((put.iter().map(|(key, _)| *key).collect(), alarm));
+        self.store.extend(put.iter().map(|(key, value)| (*key, value.to_vec())));
+        for key in erase {
+            self.store.remove(key);
+        }
+        match alarm {
+            Alarm::Keep => {}
+            Alarm::At(at) => self.alarm = Some(at),
+            Alarm::Clear => self.alarm = None,
+        }
         Ok(())
     }
     async fn may_open_room(&mut self, _address: &str) -> bool {
@@ -350,6 +359,17 @@ fn a_meeting_room_closes_after_its_lifetime_and_stays_closed_an_hour() {
 }
 
 #[test]
+fn a_late_alarm_closes_the_meeting_before_reusing_its_name() {
+    let mut rig = Rig::new();
+    let (a, _) = rig.member(Kind::Meeting);
+    rig.shell.now += rig.limits.meeting_lifetime_us + rig.limits.meeting_closed_us;
+    run(rig.room().alarm()).unwrap();
+    assert_eq!(rig.shell.closed.get(&a), Some(&Refusal::RoomClosed));
+    let (_, welcome) = rig.member(Kind::Jam);
+    assert!(welcome.others.is_empty());
+}
+
+#[test]
 fn a_jam_room_keeps_nothing_after_its_last_member() {
     let mut rig = Rig::new();
     let (a, _) = rig.member(Kind::Jam);
@@ -402,6 +422,21 @@ fn the_kept_copy_needs_its_secret_to_change() {
     assert!(rig.shell.store.is_empty());
     rig.send(b, Request::KeptPut { secret: &wrong, blob: b"v3" });
     assert_eq!(rig.take(b), [Answer::Done(RequestKind::KeptPut).encode()], "a new secret after the delete");
+}
+
+#[test]
+fn replacing_a_copy_writes_only_the_new_blob() {
+    let mut rig = Rig::new();
+    let (a, _) = rig.member(Kind::Group);
+    let secret = &[1; SECRET_LEN];
+    rig.send(a, Request::KeptPut { secret, blob: b"first" });
+    assert_eq!(rig.shell.writes.len(), 1);
+    rig.wait(MINUTE);
+    rig.send(a, Request::KeptPut { secret, blob: b"second" });
+    assert_eq!(&rig.shell.writes[1..], [(vec![Key::Kept], Alarm::Keep)]);
+    rig.leave(a);
+    rig.wait(rig.limits.kept_lifetime_us - MINUTE);
+    assert!(rig.shell.store.is_empty());
 }
 
 #[test]
@@ -467,7 +502,7 @@ fn a_kept_copy_is_deleted_weeks_after_the_last_connection() {
     let (a, _) = rig.member(Kind::Group);
     rig.send(a, Request::KeptPut { secret: &[1; SECRET_LEN], blob: b"copy" });
     rig.leave(a);
-    rig.wait(lifetime / 2);
+    rig.wait(lifetime / 16);
     // A connection keeps it for another whole lifetime.
     let (b, _) = rig.member(Kind::Group);
     rig.leave(b);
@@ -476,6 +511,20 @@ fn a_kept_copy_is_deleted_weeks_after_the_last_connection() {
     rig.wait(1);
     assert!(rig.shell.store.is_empty());
     assert_eq!(rig.shell.alarm, None);
+}
+
+#[test]
+fn reconnecting_restores_a_missing_expiry_alarm() {
+    let mut rig = Rig::new();
+    let (a, _) = rig.member(Kind::Group);
+    rig.send(a, Request::KeptOff { secret: &[1; SECRET_LEN] });
+    rig.leave(a);
+    rig.shell.alarm = None;
+    rig.wait(DAY);
+    let (b, _) = rig.member(Kind::Group);
+    rig.leave(b);
+    rig.wait(rig.limits.kept_lifetime_us);
+    assert!(rig.shell.store.is_empty());
 }
 
 #[test]

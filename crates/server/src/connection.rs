@@ -18,7 +18,7 @@ pub async fn run(
     mut socket: WebSocket,
     connect: Result<(RoomKey, Kind), Refusal>,
     address: String,
-    rooms: mpsc::UnboundedSender<Event>,
+    rooms: mpsc::Sender<Event>,
     counts: Arc<Counts>,
     debug_events: bool,
 ) {
@@ -31,13 +31,13 @@ pub async fn run(
     };
     let conn = counts.new_connection();
     let (out, mut queue) = mpsc::channel(QUEUE);
-    if rooms.send(Event::Open { room, conn, kind, address, out }).is_err() {
+    if rooms.send(Event::Open { room, conn, kind, address, out }).await.is_err() {
         return;
     }
     loop {
         tokio::select! {
             incoming = socket.recv() => match incoming {
-                Some(Ok(Message::Binary(data))) => _ = rooms.send(Event::Frame { room, conn, data }),
+                Some(Ok(Message::Binary(data))) => _ = rooms.send(Event::Frame { room, conn, data }).await,
                 Some(Ok(Message::Text(text))) if text.as_str() == PING => {
                     if debug_events {
                         eprintln!("ping answered");
@@ -46,7 +46,7 @@ pub async fn run(
                         break;
                     }
                 }
-                Some(Ok(Message::Text(_))) => _ = rooms.send(Event::Text { room, conn }),
+                Some(Ok(Message::Text(_))) => _ = rooms.send(Event::Text { room, conn }).await,
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                 Some(Ok(Message::Close(_)) | Err(_)) | None => break,
             },
@@ -68,7 +68,7 @@ pub async fn run(
             },
         }
     }
-    let _ = rooms.send(Event::Closed { room, conn });
+    let _ = rooms.send(Event::Closed { room, conn }).await;
 }
 
 /// Sends a close frame and waits a little for the answer, so the client reads the code.

@@ -29,9 +29,9 @@ There are two ways to run it, from one implementation:
 | A group's kept copy | An encrypted blob and its size | Yes, if the group asked for one: the blob, the SHA-256 of its write secret, and when a member last connected; once the group turns it off, only a marker saying so instead of the blob. Deleted 8 weeks after the last connection |
 | A pairing (meeting) room | | When it opened, for 65 minutes |
 
-It keeps no logs about users. The operator sees counts only: connections, messages and refusals by
-reason (self-hosted: `GET /stats`; Cloudflare: its dashboard, and one `refused <reason>` log line per
-refusal).
+The self-hosted server reports counts at `GET /stats`. On Cloudflare, the dashboard shows traffic
+and the Worker logs refusals by reason. Leave invocation logs off. They can include request URLs,
+and a room's URL contains its name. If you run a reverse proxy, exclude `/room/` from access logs.
 
 ## Limits
 
@@ -106,38 +106,59 @@ You need a Cloudflare account, Rust with the `wasm32-unknown-unknown` target
 The first build installs `worker-build` into `cloudflare/.tools`. `worker`, `worker-build` and
 `wrangler` are pinned together; update them together.
 
-Durable Objects need no paid plan: the free plan runs this server. When the free plan's daily limit is
-reached, connections are refused with `daily_limit` until 00:00 UTC. Clients treat that as a normal
-state, and devices on one network keep talking directly. If that happens often, move to the paid plan.
+The Worker uses a SQLite-backed Durable Object for each room. This works on Workers Free.
+If you reach a daily limit, devices can still talk directly on the same network. The relay can
+refuse connections with `daily_limit` or fail the handshake if the Worker itself cannot run.
+The daily limits reset at 00:00 UTC.
 
 ### What Cloudflare bills
 
-The design sends nothing on a timer, so a connected device that does nothing costs nothing.
+Each connection costs one Worker request and one Durable Object request. Each alarm costs one
+Durable Object request. For billing, Cloudflare counts 20 incoming WebSocket messages as one
+Durable Object request. The dashboard shows the actual message count. Outgoing messages and
+WebSocket protocol pings are free.
 
-| What | Billed as | By this design |
-|---|---|---|
-| Opening a connection | One Worker request and one Durable Object request | A device reconnects about 20 times a day |
-| A frame a member sends | One twentieth of a Durable Object request | Messages, time requests and kept-copy requests |
-| A frame the server sends | Free | Welcomes, deliveries, answers |
-| A WebSocket ping | Free, and the room stays asleep | The keep-alive of every client but a browser |
-| A browser's text `ping` | The room stays asleep. Cloudflare does not say whether it counts as an incoming message | At most 3.6 requests an hour per browser |
-| Time while a room is idle | Nothing: idle rooms are unloaded (hibernation) | |
-| Time while a room handles an event | Duration (GB-s) | A few milliseconds per event |
-| An alarm | One request | Two per pairing; a group with a kept copy, about one a week |
-| Storage | Rows read and written | Two small reads per connection; writes only for pairings and kept copies |
+Rooms can hibernate between events. An idle connection costs no duration, even before Cloudflare
+unloads the room. A browser's text `ping` gets an automatic response without waking the room.
+For a conservative request estimate, include those text frames in the incoming count.
 
-One paired device, by this design, a day: 20 connections, 6 time requests and one kept-copy read per
-connection, and about 100 messages of sync and remote control. That is 20 connection requests plus
-about 240 incoming frames, which bill as 12 requests: **about 32 Durable Object requests and 20 Worker
-requests a day**, and well under 1 GB-s. A browser adds at most 14 requests for 4 connected hours.
+| Budget | Workers Free per day | Workers Paid per month, before overages |
+|---|---:|---:|
+| Worker requests | 100,000 | 10 million |
+| Worker CPU time | 10 ms per invocation | 30 million ms |
+| Durable Object requests | 100,000 | 1 million |
+| Durable Object duration | 13,000 GB-s | 400,000 GB-s |
+| SQLite rows read | 5 million | 25 billion |
+| SQLite rows written, including deletes and alarm writes | 100,000 | 50 million |
+| SQLite storage | 5 GB total | 5 GB-month |
 
-- **Free plan:** 100,000 Durable Object requests a day, so about 3,000 devices a day. If the free plan
-  counts every incoming frame as a whole request (Cloudflare's documents leave this open), about 380.
-- **Paid plan ($5 a month):** 1 million Durable Object requests a month included, about 1,000 devices;
-  each further 1,000 devices cost about $0.15 a month.
+For example, take a device that connects 20 times and sends 240 frames a day. That uses 20 Worker
+requests and 32 Durable Object requests. With the whole account available, the request budget on
+Free covers **3,125 such devices a day** at the billing ratio. At 2,000 frames per device it covers
+**833**. Cloudflare specifies the ratio for billing. Check the daily quota in your dashboard.
+Counting every frame separately would give 384 devices in the first example.
 
-A bug that keeps a room awake (a timer, a pending fetch) would multiply the cost about 30 times. The
-conformance suite checks that pings do not wake a room.
+Leave room for pairing, alarms, page views, reconnects and other Workers on the account. Check
+storage too. A jam stores nothing. A group with a kept copy or an off marker writes one timestamp per reconnect.
+Replacing an existing copy writes one row.
+
+The Paid estimates use the first example for 30 days, with storage within the included amounts.
+They assume 1 ms of Worker CPU per connection. Each connection, close or incoming frame adds 5 ms
+of active room time. Check actual CPU, duration and usage in the dashboard before you rely on them.
+
+| Daily active devices | Worker requests | Durable Object requests | Estimated monthly bill, including $5 plan |
+|---:|---:|---:|---:|
+| 1,000 | 600,000 | 960,000 | $5.00 |
+| 10,000 | 6 million | 9.6 million | $6.35 |
+| 100,000 | 60 million | 96 million | $47.35 |
+
+At 100,000 devices the rooms use about 538,000 GB-s. Cloudflare rounds the excess duration up to
+one million GB-s. Frequent reconnects increase both request counts. A timer that keeps one room
+awake all day would use about 11,059 GB-s by itself.
+
+See Cloudflare's [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/),
+[Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+and [limits per room](https://developers.cloudflare.com/durable-objects/platform/limits/).
 
 ## Check it
 
@@ -153,6 +174,12 @@ unchanged against each shell, started with short limits. It checks connecting an
 messages, member numbers, time, kinds and full rooms, frame and rate limits, keep-alive, the kept copy
 and its expiry, a meeting room's end, a jam room leaving nothing, a room unloaded while idle carrying on
 (and that pings alone do not wake it), and the new-rooms limit.
+
+To check concurrent reconnects alone, run `tools/conformance.sh cloudflare --only simultaneous_joins`
+or replace `cloudflare` with `self`. It opens 24 rooms with five devices each and checks who joined,
+who receives each broadcast and who gets the reply. The median and 95th percentile measure a
+round trip through the local server with all 24 rooms active. Internet latency and the time it
+takes a player to start audio are separate.
 
 ## Layout
 

@@ -26,9 +26,10 @@ name = "NEW_ROOMS"
 namespace_id = "1001"
 simple = { limit = 30, period = 60 }
 
-# Refusals are logged as `refused <reason>` lines, nothing else; Workers Logs counts them.
-[observability]
+# Invocation logs include the request URL, which names the room.
+[observability.logs]
 enabled = true
+invocation_logs = false
 
 [vars]
 # The limits, the same names as the self-hosted server's environment (README.md). Unset: the defaults.

@@ -34,10 +34,11 @@ macro_rules! checks {
 }
 
 /// In order: the rooms limit last, since it uses up this address's rooms for a minute.
-const CHECKS: [(&str, CheckFn); 14] = checks![
+const CHECKS: [(&str, CheckFn); 15] = checks![
     pages,
     connect_refusals,
     members_and_messages,
+    simultaneous_joins,
     numbers_are_not_reused,
     time,
     kinds_and_sizes,
@@ -160,6 +161,54 @@ async fn members_and_messages(o: &Options) -> Check {
     b.expect(Answer::Left(wc.you)).await?;
     a.close().await?;
     b.close().await
+}
+
+async fn simultaneous_joins(o: &Options) -> Check {
+    use futures_util::future::try_join_all;
+
+    // A group of devices reconnects at the same time after the relay restarts.
+    let mut rooms = try_join_all([Kind::Jam, Kind::Group].repeat(12).into_iter().map(|kind| join_together(o, kind))).await?;
+    let mut trips = Vec::new();
+    for round in 0..12 {
+        let times = try_join_all(rooms.iter_mut().enumerate().map(|(index, clients)| async move {
+            let (host, guests) = clients.split_first_mut().unwrap();
+            let mut payload = [round; 2048];
+            payload[0] = index as u8;
+            let start = std::time::Instant::now();
+            host.send(Request::SendAll(&payload)).await?;
+            for guest in guests.iter_mut() {
+                guest.expect(Answer::Message { from: 1, to: To::Everyone, payload: &payload }).await?;
+            }
+            guests[0].send(Request::SendTo { member: 1, payload: &payload }).await?;
+            host.expect(Answer::Message { from: 2, to: To::You, payload: &payload }).await?;
+            Ok::<_, String>(start.elapsed())
+        }))
+        .await?;
+        trips.extend(times);
+    }
+    trips.sort_unstable();
+    println!("{} broadcast and reply trips, median {:?}, p95 {:?}", trips.len(), trips[trips.len() / 2], trips[trips.len() * 95 / 100]);
+    rooms.push(join_together(o, Kind::Meeting).await?);
+    try_join_all(rooms.into_iter().flatten().map(Client::close)).await?;
+    Ok(())
+}
+
+async fn join_together(o: &Options, kind: Kind) -> Result<Vec<Client>, String> {
+    let name = room_name();
+    let size = if kind == Kind::Meeting { 2 } else { 5 };
+    let mut members = futures_util::future::try_join_all((0..size).map(|_| Client::join(&o.base, &name, kind))).await?;
+    members.sort_by_key(|(_, welcome)| welcome.you);
+    for (number, (_, welcome)) in (1..=size).zip(&mut members) {
+        welcome.others.sort_unstable();
+        ensure(welcome.you == number && welcome.others.iter().copied().eq(1..number), || format!("concurrent {kind:?} join {number}: {welcome:?}"))?;
+    }
+    for (client, welcome) in &mut members {
+        for later in welcome.you + 1..=size {
+            client.expect(Answer::Joined(later)).await.map_err(|e| format!("{kind:?} member {} waiting for {later}: {e}", welcome.you))?;
+        }
+    }
+    Client::refused(&o.base, &name, kind, Refusal::RoomFull).await?;
+    Ok(members.into_iter().map(|(c, _)| c).collect())
 }
 
 async fn numbers_are_not_reused(o: &Options) -> Check {
@@ -295,13 +344,27 @@ async fn kept_copy(o: &Options) -> Check {
     ensure(b.kept().await?.is_none(), || "turned off, yet a copy is there".into())?;
     b.send(Request::KeptSwap { secret: &right, replaces: Replaces::Off, blob: b"second" }).await?;
     b.expect(Answer::Done(RequestKind::KeptSwap)).await?;
+    // Two devices save over the same version. Only one may hear that its change stuck.
+    let second = sha2::Sha256::digest(b"second").into();
+    let swap = |blob| Request::KeptSwap { secret: &right, replaces: Replaces::Copy(&second), blob };
+    tokio::try_join!(a.send(swap(b"a")), b.send(swap(b"b")))?;
+    let (a_reply, b_reply) = tokio::try_join!(a.next(), b.next())?;
+    let done = Got::Frame(Answer::Done(RequestKind::KeptSwap).encode());
+    let changed = Got::Frame(Answer::Refused { request: RequestKind::KeptSwap, refusal: Refusal::Changed, retry_after_ms: 0 }.encode());
+    let winner = if a_reply == done && b_reply == changed {
+        b"a"
+    } else if b_reply == done && a_reply == changed {
+        b"b"
+    } else {
+        return Err(format!("concurrent swaps answered {a_reply:?} and {b_reply:?}"));
+    };
     a.close().await?;
     b.close().await?;
 
     // The copy outlives its members, and keeps the room a group room.
     Client::refused(&o.base, &name, Kind::Jam, Refusal::WrongKind).await?;
     let (mut c, _) = Client::join(&o.base, &name, Kind::Group).await?;
-    ensure(c.kept().await?.as_deref() == Some(b"second"), || "the copy did not outlive its members".into())?;
+    ensure(c.kept().await?.as_deref() == Some(winner.as_slice()), || "the copy did not outlive its members".into())?;
     c.send(Request::KeptDelete { secret: &right }).await?;
     c.expect(Answer::Done(RequestKind::KeptDelete)).await?;
     ensure(c.kept().await?.is_none(), || "deleted, yet still there".into())?;

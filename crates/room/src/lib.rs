@@ -12,7 +12,7 @@ mod tests;
 
 pub use frame::{Answer, Replaces, Request, RequestKind, SECRET_LEN, To, Welcome};
 pub use limits::Limits;
-pub use platform::{Count, Key, Platform, Unavailable};
+pub use platform::{Alarm, Count, Key, Platform, Unavailable};
 pub use room::{Member, Room};
 
 /// The protocol version this server speaks.

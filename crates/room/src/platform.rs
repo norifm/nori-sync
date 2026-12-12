@@ -33,6 +33,14 @@ impl Key {
     }
 }
 
+/// How a store update affects the room's one alarm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Alarm {
+    Keep,
+    At(i64),
+    Clear,
+}
+
 /// The store could not be read or written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unavailable;
@@ -65,10 +73,10 @@ pub trait Platform {
     fn count(&mut self, what: Count);
 
     async fn load(&mut self, key: Key) -> Result<Option<Vec<u8>>, Unavailable>;
-    async fn save(&mut self, key: Key, value: &[u8]) -> Result<(), Unavailable>;
-    async fn erase(&mut self, keys: &[Key]) -> Result<(), Unavailable>;
-    /// Sets the room's one alarm, or clears it with None. When it rings, the shell calls [`crate::Room::alarm`].
-    async fn set_alarm(&mut self, at_us: Option<i64>) -> Result<(), Unavailable>;
+    async fn alarm_at_us(&mut self) -> Result<Option<i64>, Unavailable>;
+
+    /// Apply the values and the alarm together. When it rings, the shell calls [`crate::Room::alarm`].
+    async fn commit(&mut self, put: &[(Key, &[u8])], erase: &[Key], alarm: Alarm) -> Result<(), Unavailable>;
     /// Whether the network address `address` may open one more room now.
     async fn may_open_room(&mut self, address: &str) -> bool;
 }

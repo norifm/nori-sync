@@ -8,14 +8,14 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
-use nori_sync_room::{Count, Key, Kind, Limits, Member, Platform, Refusal, Room, Unavailable};
+use nori_sync_room::{Alarm, Count, Key, Kind, Limits, Member, Platform, Refusal, Room, Unavailable};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::config::Config;
 use crate::store::{Folder, RoomKey, Stored};
 
-/// Frames queued for one connection before it counts as too slow and is dropped.
+/// Bound the shared inbox and each socket's outbox. Only a slow reader loses its connection.
 pub const QUEUE: usize = 256;
 
 /// A failed store or alarm call is tried again this much later.
@@ -202,16 +202,22 @@ impl Platform for Here<'_> {
         Ok(self.state.stored.values.get(&key).cloned())
     }
 
-    async fn save(&mut self, key: Key, value: &[u8]) -> Result<(), Unavailable> {
-        self.write(|s| _ = s.values.insert(key, value.to_vec()))
+    async fn alarm_at_us(&mut self) -> Result<Option<i64>, Unavailable> {
+        Ok(self.state.stored.alarm)
     }
 
-    async fn erase(&mut self, keys: &[Key]) -> Result<(), Unavailable> {
-        self.write(|s| keys.iter().for_each(|k| _ = s.values.remove(k)))
-    }
-
-    async fn set_alarm(&mut self, at_us: Option<i64>) -> Result<(), Unavailable> {
-        self.write(|s| s.alarm = at_us)
+    async fn commit(&mut self, put: &[(Key, &[u8])], erase: &[Key], alarm: Alarm) -> Result<(), Unavailable> {
+        self.write(|stored| {
+            stored.values.extend(put.iter().map(|(key, value)| (*key, value.to_vec())));
+            for key in erase {
+                stored.values.remove(key);
+            }
+            match alarm {
+                Alarm::Keep => {}
+                Alarm::At(at) => stored.alarm = Some(at),
+                Alarm::Clear => stored.alarm = None,
+            }
+        })
     }
 
     async fn may_open_room(&mut self, address: &str) -> bool {
@@ -235,7 +241,7 @@ impl Rooms {
         Ok(Rooms { rooms, alarms, limits: config.limits.clone(), folder, openers, counts, debug_events: config.debug_events })
     }
 
-    pub async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Event>) {
+    pub async fn run(mut self, mut inbox: mpsc::Receiver<Event>) {
         loop {
             let next = self.alarms.first().map(|(at, _)| *at);
             let ring = async {
