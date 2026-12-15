@@ -2,7 +2,7 @@
 //! The format: `NSR1`, then entries of a tag (a [`Key`]'s place in [`Key::ALL`], or 0xFF for the alarm),
 //! a big-endian u32 length and the value.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -51,41 +51,68 @@ impl Stored {
             let (len, after) = after.split_first_chunk::<4>()?;
             let (value, after) = after.split_at_checked(u32::from_be_bytes(*len) as usize)?;
             match tag {
-                ALARM => stored.alarm = Some(i64::from_be_bytes(value.try_into().ok()?)),
-                _ => _ = stored.values.insert(*Key::ALL.get(usize::from(tag))?, value.to_vec()),
+                ALARM if stored.alarm.is_none() => stored.alarm = Some(i64::from_be_bytes(value.try_into().ok()?)),
+                _ => {
+                    let key = *Key::ALL.get(usize::from(tag))?;
+                    if stored.values.insert(key, value.to_vec()).is_some() {
+                        return None;
+                    }
+                }
             }
             rest = after;
         }
-        Some(stored)
+        // A truncated file can end exactly between entries. Never lose the write
+        // secret by accepting just the first few entries as a complete room.
+        stored.alarm?;
+        let values = &stored.values;
+        let valid = if let Some(opened) = values.get(&Key::Opened) {
+            values.len() == 1 && opened.len() == 8
+        } else {
+            values.len() == 3
+                && values.get(&Key::Seen)?.len() == 8
+                && values.get(&Key::Secret)?.len() == 32
+                && (values.contains_key(&Key::Kept) || values.get(&Key::Off)?.is_empty())
+        };
+        valid.then_some(stored)
     }
 }
 
 /// The folder of room files.
-pub struct Folder(PathBuf);
+pub struct Folder {
+    path: PathBuf,
+    unreadable: HashSet<RoomKey>,
+}
 
 impl Folder {
     pub fn open(path: &Path) -> io::Result<Folder> {
         fs::create_dir_all(path)?;
-        Ok(Folder(path.to_path_buf()))
+        Ok(Folder { path: path.to_path_buf(), unreadable: HashSet::new() })
     }
 
     fn file(&self, room: &RoomKey) -> PathBuf {
         let hex: String = room.iter().map(|b| format!("{b:02x}")).collect();
-        self.0.join(format!("{hex}.room"))
+        self.path.join(format!("{hex}.room"))
     }
 
     /// Every room with a file. A file that does not read is reported and left alone.
-    pub fn load_all(&self) -> io::Result<Vec<(RoomKey, Stored)>> {
+    pub fn load_all(&mut self) -> io::Result<Vec<(RoomKey, Stored)>> {
         let mut rooms = Vec::new();
-        for entry in fs::read_dir(&self.0)? {
+        for entry in fs::read_dir(&self.path)? {
             let path = entry?.path();
             let Some(room) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".room")).and_then(room_from_hex) else { continue };
             match fs::read(&path).ok().and_then(|b| Stored::decode(&b)) {
                 Some(stored) => rooms.push((room, stored)),
-                None => eprintln!("nori-sync: skipped an unreadable room file {}", path.display()),
+                None => {
+                    self.unreadable.insert(room);
+                    eprintln!("nori-sync: unreadable room file, room unavailable until repaired and restarted");
+                }
             }
         }
         Ok(rooms)
+    }
+
+    pub fn unavailable(&self, room: &RoomKey) -> bool {
+        self.unreadable.contains(room)
     }
 
     /// Writes a room's file whole, or removes it when nothing is stored.
@@ -120,9 +147,9 @@ mod tests {
     #[test]
     fn a_room_file_reads_back_and_goes_when_empty() {
         let dir = std::env::temp_dir().join(format!("nori-sync-store-{}", std::process::id()));
-        let folder = Folder::open(&dir).unwrap();
+        let mut folder = Folder::open(&dir).unwrap();
         let room = [0xA5; 32];
-        let stored = Stored { values: HashMap::from([(Key::Kept, vec![1, 2, 3]), (Key::Seen, vec![0; 8]), (Key::Opened, vec![])]), alarm: Some(-7) };
+        let stored = Stored { values: HashMap::from([(Key::Kept, vec![1, 2, 3]), (Key::Seen, vec![0; 8]), (Key::Secret, vec![1; 32])]), alarm: Some(-7) };
         folder.write(&room, &stored).unwrap();
         assert_eq!(folder.load_all().unwrap(), [(room, stored)]);
         folder.write(&room, &Stored::default()).unwrap();
@@ -132,10 +159,12 @@ mod tests {
 
     #[test]
     fn a_damaged_file_is_not_read() {
-        let stored = Stored { values: HashMap::from([(Key::Kept, vec![9; 10])]), alarm: None };
+        let stored = Stored { values: HashMap::from([(Key::Kept, vec![9; 10]), (Key::Secret, vec![1; 32]), (Key::Seen, vec![0; 8])]), alarm: Some(12) };
         let bytes = stored.encode();
         assert_eq!(Stored::decode(&bytes), Some(stored));
-        assert_eq!(Stored::decode(&bytes[..bytes.len() - 1]), None);
+        for end in 0..bytes.len() {
+            assert_eq!(Stored::decode(&bytes[..end]), None);
+        }
         assert_eq!(Stored::decode(b"NSR1\x09\0\0\0\0"), None);
     }
 }

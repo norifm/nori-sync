@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
 use nori_sync_room::{Alarm, Count, Key, Kind, Limits, Member, Platform, Refusal, Room, Unavailable};
-use tokio::sync::mpsc;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::time::Instant;
 
 use crate::config::Config;
@@ -32,7 +32,7 @@ fn now_us() -> i64 {
 
 /// What a connection's task hands to its socket.
 pub enum Out {
-    Frame(Vec<u8>),
+    Frame(Vec<u8>, OwnedSemaphorePermit),
     Close(u16, &'static str),
 }
 
@@ -96,6 +96,8 @@ struct Conn {
     id: u64,
     /// None once the connection fell too far behind: its task then closes it.
     out: Option<mpsc::Sender<Out>>,
+    // Keep the reservation until the socket finishes writing, including a stalled write.
+    bytes: Arc<Semaphore>,
     member: Option<Member>,
 }
 
@@ -181,9 +183,13 @@ impl Platform for Here<'_> {
     }
 
     fn send(&mut self, conn: u64, frame: &[u8]) {
-        if let Some(c) = self.conn(conn)
-            && c.out.as_ref().is_some_and(|out| out.try_send(Out::Frame(frame.to_vec())).is_err())
-        {
+        let Some(c) = self.conn(conn) else { return };
+        let Some(out) = &c.out else { return };
+        let sent = u32::try_from(frame.len())
+            .ok()
+            .and_then(|len| c.bytes.clone().try_acquire_many_owned(len).ok())
+            .is_some_and(|permit| out.try_send(Out::Frame(frame.to_vec(), permit)).is_ok());
+        if !sent {
             c.out = None;
         }
     }
@@ -227,7 +233,7 @@ impl Platform for Here<'_> {
 
 impl Rooms {
     pub fn load(config: &Config, counts: Arc<Counts>) -> std::io::Result<Rooms> {
-        let folder = Folder::open(&config.data)?;
+        let mut folder = Folder::open(&config.data)?;
         let mut rooms = HashMap::new();
         let mut alarms = BTreeSet::new();
         for (room, stored) in folder.load_all()? {
@@ -281,7 +287,14 @@ impl Rooms {
         match event {
             Event::Open { conn, kind, address, out, .. } => {
                 self.counts.connections.fetch_add(1, Relaxed);
-                here.state.conns.push(Conn { id: conn, out: Some(out), member: None });
+                if self.folder.unavailable(&room) {
+                    self.counts.add(Count::Refused(Refusal::Unavailable));
+                    let _ = out.try_send(Out::Close(Refusal::Unavailable.code(), Refusal::Unavailable.name()));
+                    return self.settle(room, before);
+                }
+                // A frame-count limit alone can pin 256 MiB in a single socket's queue.
+                let budget = self.limits.largest_frame().clamp(4 << 20, Semaphore::MAX_PERMITS);
+                here.state.conns.push(Conn { id: conn, out: Some(out), bytes: Arc::new(Semaphore::new(budget)), member: None });
                 Room::new(&mut here, &self.limits).join(conn, kind, &address).await;
             }
             Event::Frame { conn, data, .. } => Room::new(&mut here, &self.limits).frame(conn, &data).await,
@@ -344,5 +357,51 @@ mod tests {
         assert!(!openers.allow("a", start + 2, 2));
         assert!(openers.allow("b", start + 3, 2));
         assert!(openers.allow("a", start + 60_000_000, 2));
+    }
+
+    fn fixture(name: &str) -> Config {
+        let mut config = Config::from_env(|_| None).unwrap();
+        config.data = std::env::temp_dir().join(format!("nori-sync-{name}-{}", std::process::id()));
+        config
+    }
+
+    #[tokio::test]
+    async fn damaged_storage_blocks_only_its_room() {
+        let config = fixture("damaged");
+        std::fs::create_dir_all(&config.data).unwrap();
+        let file = config.data.join(format!("{}.room", "aa".repeat(32)));
+        std::fs::write(&file, b"partial").unwrap();
+        let mut rooms = Rooms::load(&config, Arc::default()).unwrap();
+        for (conn, room) in [(1, [0xaa; 32]), (2, [0xbb; 32])] {
+            let (out, mut queue) = mpsc::channel(QUEUE);
+            rooms.handle(Event::Open { conn, room, kind: Kind::Group, address: "test".into(), out }).await;
+            let response = queue.try_recv().unwrap();
+            if conn == 1 {
+                assert!(matches!(response, Out::Close(code, _) if code == Refusal::Unavailable.code()));
+            } else {
+                assert!(matches!(response, Out::Frame(..)));
+            }
+        }
+        assert_eq!(std::fs::read(file).unwrap(), b"partial");
+        std::fs::remove_dir_all(config.data).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_stalled_reader_cannot_queue_hundreds_of_full_copies() {
+        let config = fixture("stalled");
+        let room = [5; 32];
+        let mut rooms = Rooms::load(&config, Arc::default()).unwrap();
+        let (out, mut queue) = mpsc::channel(QUEUE);
+        rooms.handle(Event::Open { conn: 1, room, kind: Kind::Group, address: "test".into(), out }).await;
+        queue.try_recv().unwrap();
+        let state = rooms.rooms.get_mut(&room).unwrap();
+        let mut here = Here { room: &room, state, folder: &rooms.folder, openers: &mut rooms.openers, counts: &rooms.counts, limits: &rooms.limits };
+        let copy = vec![0; config.limits.max_kept as usize];
+        for _ in 0..10 {
+            here.send(1, &copy);
+        }
+        assert!(queue.is_closed());
+        assert!(!queue.is_empty() && queue.len() <= 4);
+        std::fs::remove_dir_all(config.data).unwrap();
     }
 }

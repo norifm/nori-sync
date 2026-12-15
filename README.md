@@ -86,6 +86,13 @@ The program's own settings, besides the limits:
 
 Without Docker: `cargo run --release -p nori-sync-server`.
 
+If a room file is unreadable at startup, the self-hosted server leaves it untouched and refuses
+connections to that room. Other rooms remain available. Stop the server, back up the data folder,
+restore the affected file from a known good backup and restart. Logs omit room names.
+
+Each connection has a 4 MiB outgoing queue budget, raised to fit one frame if configured larger.
+A full queue closes the connection. A socket write times out after 15 seconds.
+
 ## Deploy to Cloudflare
 
 You need a Cloudflare account, Rust with the `wasm32-unknown-unknown` target

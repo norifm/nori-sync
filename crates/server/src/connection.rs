@@ -15,6 +15,11 @@ use crate::store::RoomKey;
 /// How long a closing connection waits for the other side's close frame.
 const CLOSING: Duration = Duration::from_secs(5);
 
+/// A peer that stops reading must eventually leave the room even if TCP stays open.
+async fn send(socket: &mut WebSocket, message: Message) -> bool {
+    matches!(tokio::time::timeout(Duration::from_secs(15), socket.send(message)).await, Ok(Ok(())))
+}
+
 pub async fn run(
     mut socket: WebSocket,
     connect: Result<(RoomKey, Kind), Refusal>,
@@ -43,7 +48,7 @@ pub async fn run(
                     if debug_events {
                         eprintln!("ping answered");
                     }
-                    if socket.send(Message::text(PONG)).await.is_err() {
+                    if !send(&mut socket, Message::text(PONG)).await {
                         break;
                     }
                 }
@@ -51,14 +56,14 @@ pub async fn run(
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                 Some(Ok(Message::Close(_))) => {
                     // Reading Close queues the reply. Flush it before dropping the socket.
-                    let _ = socket.flush().await;
+                    let _ = tokio::time::timeout(CLOSING, socket.flush()).await;
                     break;
                 }
                 Some(Err(_)) | None => break,
             },
             outgoing = queue.recv() => match outgoing {
-                Some(Out::Frame(frame)) => {
-                    if socket.send(Message::Binary(frame.into())).await.is_err() {
+                Some(Out::Frame(frame, _permit)) => {
+                    if !send(&mut socket, Message::Binary(frame.into())).await {
                         break;
                     }
                 }
@@ -79,7 +84,7 @@ pub async fn run(
 
 /// Sends a close frame and waits a little for the answer, so the client reads the code.
 async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
-    if socket.send(Message::Close(Some(CloseFrame { code, reason: reason.into() }))).await.is_err() {
+    if !send(socket, Message::Close(Some(CloseFrame { code, reason: reason.into() }))).await {
         return;
     }
     let _ = tokio::time::timeout(CLOSING, async {
