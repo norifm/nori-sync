@@ -69,7 +69,7 @@ and so may the `kept` answer.
 | `0x05` | `kept_put` | 32 bytes `secret`, `blob` | `done` (`0x05`) or `refused` |
 | `0x06` | `kept_delete` | 32 bytes `secret` | `done` (`0x06`) or `refused` |
 | `0x07` | `kept_swap` | 32 bytes `secret`, `u8 replaces` (0 nothing stored, 1 a copy, 2 no copy, turning keeping one on), when 1 the copy's 32-byte SHA-256, when 2 the 32-byte off marker, then `blob` | `done` (`0x07`) or `refused` |
-| `0x08` | `kept_off` | 32 bytes `secret`, 32 bytes `marker` | `done` (`0x08`) or `refused` |
+| `0x08` | `kept_off` | 32 bytes `secret`, 32 bytes `marker`, optional 32-byte copy SHA-256 | `done` (`0x08`) or `refused` |
 
 `kept_get`, `kept_put`, `kept_delete`, `kept_swap` and `kept_off` work only in a group room. In another room, and for any frame
 that does not parse (an unknown tag, a body too short), the server closes the connection with
@@ -136,7 +136,9 @@ on the default: the `welcome` does not state it.
   nothing is stored and the copy was not turned off, 1 with the SHA-256 of the stored blob, 2 when no
   blob is stored and any off marker matches the one supplied. Otherwise the answer is `refused` `changed`, or `kept_off` while
   the copy is turned off: the device reads the copy again, merges it into its own and swaps again.
-- `kept_off`: the secret is checked as for `kept_put`; the blob is deleted and an off marker is stored
+- `kept_off` checks the secret as for `kept_put`. An explicit opt-out omits the hash. A retry after reading
+  a copy includes its SHA-256. A missing or different copy then returns `changed` with no write and the
+  client reads again. On success the blob is deleted and an off marker is stored
   instead. While it is there, `kept_put` and every `kept_swap` but one with `replaces` 2 are refused
   `kept_off`, so a device that missed the change does not save the copy again. A `kept_swap` with
   `replaces` 2 must name the exact marker it removes. Clients use a distinct opaque marker for each

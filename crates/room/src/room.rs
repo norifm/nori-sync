@@ -225,7 +225,7 @@ impl<'a, P: Platform> Room<'a, P> {
             Request::KeptGet => self.get_kept(conn).await,
             Request::KeptPut { secret, blob } => self.put_kept(conn, request, secret, None, blob, now).await,
             Request::KeptSwap { secret, replaces, blob } => self.put_kept(conn, request, secret, Some(replaces), blob, now).await,
-            Request::KeptOff { secret, marker } => self.kept_off(conn, secret, marker, now).await,
+            Request::KeptOff { secret, marker, expected } => self.kept_off(conn, secret, marker, expected, now).await,
             Request::KeptDelete { secret } => self.delete_kept(conn, secret).await,
         };
         if result.is_err() {
@@ -303,8 +303,14 @@ impl<'a, P: Platform> Room<'a, P> {
     }
 
     /// Deletes the kept copy and leaves the off marker, kept as long as a copy would be.
-    async fn kept_off(&mut self, conn: P::Conn, secret: &[u8], marker: &[u8], now: i64) -> Result<(), Unavailable> {
+    async fn kept_off(&mut self, conn: P::Conn, secret: &[u8], marker: &[u8], expected: Option<&[u8; 32]>, now: i64) -> Result<(), Unavailable> {
         let Ok(new_secret) = self.secret(conn, RequestKind::KeptOff, secret).await? else { return Ok(()) };
+        if let Some(hash) = expected
+            && self.p.load(Key::Kept).await?.is_none_or(|blob| !same(hash, &Sha256::digest(blob)))
+        {
+            self.refuse(conn, RequestKind::KeptOff, Refusal::Changed, 0);
+            return Ok(());
+        }
         self.save_copy(new_secret, (Key::Off, marker), &[Key::Kept], now).await?;
         self.p.send(conn, &Answer::Done(RequestKind::KeptOff).encode());
         Ok(())

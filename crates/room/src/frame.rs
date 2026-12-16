@@ -58,6 +58,7 @@ pub enum Request<'a> {
     /// Deletes the copy and leaves the off marker, which refuses every save but a [`Replaces::Off`].
     KeptOff {
         marker: &'a [u8; HASH_LEN],
+        expected: Option<&'a [u8; HASH_LEN]>,
         secret: &'a [u8; SECRET_LEN],
     },
 }
@@ -153,7 +154,9 @@ impl<'a> Request<'a> {
             }
             tag::KEPT_OFF => {
                 let (secret, marker) = body.split_first_chunk::<SECRET_LEN>()?;
-                Request::KeptOff { secret, marker: marker.try_into().ok()? }
+                let (marker, rest) = marker.split_first_chunk::<HASH_LEN>()?;
+                let expected = if rest.is_empty() { None } else { Some(rest.try_into().ok()?) };
+                Request::KeptOff { secret, marker, expected }
             }
             _ => return None,
         })
@@ -201,10 +204,13 @@ impl<'a> Request<'a> {
                 }
                 out.extend_from_slice(blob);
             }
-            Request::KeptOff { secret, marker } => {
+            Request::KeptOff { secret, marker, expected } => {
                 out.push(tag::KEPT_OFF);
                 out.extend_from_slice(*secret);
                 out.extend_from_slice(*marker);
+                if let Some(hash) = expected {
+                    out.extend_from_slice(*hash);
+                }
             }
         }
         out
@@ -402,7 +408,7 @@ mod tests {
             Request::KeptSwap { secret: &secret, replaces: Replaces::Nothing, blob: b"blob" },
             Request::KeptSwap { secret: &secret, replaces: Replaces::Copy(&[9; HASH_LEN]), blob: b"" },
             Request::KeptSwap { secret: &secret, replaces: Replaces::Off(&[7; HASH_LEN]), blob: b"blob" },
-            Request::KeptOff { secret: &secret, marker: &[7; HASH_LEN] },
+            Request::KeptOff { secret: &secret, marker: &[7; HASH_LEN], expected: None },
         ] {
             assert_eq!(Request::parse(&request.encode()), Some(request.clone()));
         }

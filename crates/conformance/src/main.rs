@@ -337,7 +337,10 @@ async fn kept_copy(o: &Options) -> Check {
     let first: [u8; 32] = sha2::Sha256::digest(&blob).into();
     a.send(Request::KeptSwap { secret: &right, replaces: Replaces::Copy(&first), blob: b"late" }).await?;
     a.expect(Answer::Refused { request: RequestKind::KeptSwap, refusal: Refusal::Changed, retry_after_ms: 0 }).await?;
-    a.send(Request::KeptOff { secret: &right, marker: &[3; 32] }).await?;
+    a.send(Request::KeptOff { secret: &right, marker: &[3; 32], expected: Some(&first) }).await?;
+    a.expect(Answer::Refused { request: RequestKind::KeptOff, refusal: Refusal::Changed, retry_after_ms: 0 }).await?;
+    let second = sha2::Sha256::digest(b"second").into();
+    a.send(Request::KeptOff { secret: &right, marker: &[3; 32], expected: Some(&second) }).await?;
     a.expect(Answer::Done(RequestKind::KeptOff)).await?;
     b.send(Request::KeptPut { secret: &right, blob: b"stale" }).await?;
     b.expect(Answer::Refused { request: RequestKind::KeptPut, refusal: Refusal::KeptOff, retry_after_ms: 0 }).await?;
@@ -348,7 +351,6 @@ async fn kept_copy(o: &Options) -> Check {
     b.send(Request::KeptSwap { secret: &right, replaces: Replaces::Off(&[3; 32]), blob: b"second" }).await?;
     b.expect(Answer::Done(RequestKind::KeptSwap)).await?;
     // Two devices save over the same version. Only one may hear that its change stuck.
-    let second = sha2::Sha256::digest(b"second").into();
     let swap = |blob| Request::KeptSwap { secret: &right, replaces: Replaces::Copy(&second), blob };
     tokio::try_join!(a.send(swap(b"a")), b.send(swap(b"b")))?;
     let (a_reply, b_reply) = tokio::try_join!(a.next(), b.next())?;

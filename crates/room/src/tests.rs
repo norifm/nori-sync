@@ -474,7 +474,7 @@ fn a_copy_turned_off_refuses_every_save_until_it_is_turned_on() {
     rig.take(a);
     let secret = [1; SECRET_LEN];
     rig.send(a, Request::KeptPut { secret: &secret, blob: b"v1" });
-    rig.send(a, Request::KeptOff { secret: &secret, marker: &[3; 32] });
+    rig.send(a, Request::KeptOff { secret: &secret, marker: &[3; 32], expected: None });
     assert_eq!(rig.take(a), [Answer::Done(RequestKind::KeptPut).encode(), Answer::Done(RequestKind::KeptOff).encode()]);
     rig.send(b, Request::KeptGet);
     // A device that missed it, old or new, saves nothing.
@@ -489,7 +489,7 @@ fn a_copy_turned_off_refuses_every_save_until_it_is_turned_on() {
     rig.send(b, Request::KeptGet);
     assert_eq!(rig.take(b), [Answer::Done(RequestKind::KeptSwap).encode(), Answer::Kept(Some(b"on again")).encode()]);
     assert!(!rig.shell.store.contains_key(&Key::Off));
-    rig.send(a, Request::KeptOff { secret: &secret, marker: &[4; 32] });
+    rig.send(a, Request::KeptOff { secret: &secret, marker: &[4; 32], expected: None });
     rig.send(b, Request::KeptSwap { secret: &secret, replaces: Replaces::Off(&[3; 32]), blob: b"old retry" });
     assert_eq!(rig.take(b), [refused(RequestKind::KeptSwap, Refusal::KeptOff, 0)]);
     rig.send(a, Request::KeptDelete { secret: &secret });
@@ -519,7 +519,7 @@ fn a_kept_copy_is_deleted_weeks_after_the_last_connection() {
 fn reconnecting_restores_a_missing_expiry_alarm() {
     let mut rig = Rig::new();
     let (a, _) = rig.member(Kind::Group);
-    rig.send(a, Request::KeptOff { secret: &[1; SECRET_LEN], marker: &[3; 32] });
+    rig.send(a, Request::KeptOff { secret: &[1; SECRET_LEN], marker: &[3; 32], expected: None });
     rig.leave(a);
     rig.shell.alarm = None;
     rig.wait(DAY);
