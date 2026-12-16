@@ -71,7 +71,7 @@ impl Stored {
             values.len() == 3
                 && values.get(&Key::Seen)?.len() == 8
                 && values.get(&Key::Secret)?.len() == 32
-                && (values.contains_key(&Key::Kept) || values.get(&Key::Off)?.is_empty())
+                && (values.contains_key(&Key::Kept) || matches!(values.get(&Key::Off)?.len(), 0 | 32))
         };
         valid.then_some(stored)
     }

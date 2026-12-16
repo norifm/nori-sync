@@ -1,4 +1,4 @@
-# The nori sync protocol, version 1
+# The nori sync protocol, version 2
 
 This page is the whole contract between a client and a nori sync server. A client written from it alone
 works with both shells: the Cloudflare Worker and the self-hosted program.
@@ -12,7 +12,7 @@ opaque blob for a group room if asked, and serves the jam invite page.
 A member opens a WebSocket to:
 
 ```
-GET /room/<name>?v=1&kind=<kind>
+GET /room/<name>?v=2&kind=<kind>
 ```
 
 over `wss://` (or `ws://` for a local server). The query's order does not matter. Other query
@@ -21,7 +21,7 @@ parameters are ignored.
 | Part | Value |
 |---|---|
 | `<name>` | The room's name: exactly 43 characters of base64url without padding (`A-Z a-z 0-9 - _`), which is 32 bytes. The client makes it (random, or a one-way fingerprint of a key). Whoever knows it can join, so it is a secret; the server never logs it |
-| `v` | The protocol version, `1`. Missing or another value: the server refuses with `version_unsupported` |
+| `v` | The protocol version, `2`. Missing or another value: the server refuses with `version_unsupported` |
 | `kind` | `group`, `meeting` or `jam` (below). Missing or another value: `bad_request` |
 
 The server always completes the WebSocket handshake, also to refuse: it then closes at once with a
@@ -68,8 +68,8 @@ and so may the `kept` answer.
 | `0x04` | `kept_get` | nothing | `kept` |
 | `0x05` | `kept_put` | 32 bytes `secret`, `blob` | `done` (`0x05`) or `refused` |
 | `0x06` | `kept_delete` | 32 bytes `secret` | `done` (`0x06`) or `refused` |
-| `0x07` | `kept_swap` | 32 bytes `secret`, `u8 replaces` (0 nothing stored, 1 a copy, 2 no copy, turning keeping one on), when 1 the copy's 32-byte SHA-256, then `blob` | `done` (`0x07`) or `refused` |
-| `0x08` | `kept_off` | 32 bytes `secret` | `done` (`0x08`) or `refused` |
+| `0x07` | `kept_swap` | 32 bytes `secret`, `u8 replaces` (0 nothing stored, 1 a copy, 2 no copy, turning keeping one on), when 1 the copy's 32-byte SHA-256, when 2 the 32-byte off marker, then `blob` | `done` (`0x07`) or `refused` |
+| `0x08` | `kept_off` | 32 bytes `secret`, 32 bytes `marker` | `done` (`0x08`) or `refused` |
 
 `kept_get`, `kept_put`, `kept_delete`, `kept_swap` and `kept_off` work only in a group room. In another room, and for any frame
 that does not parse (an unknown tag, a body too short), the server closes the connection with
@@ -79,17 +79,17 @@ that does not parse (an unknown tag, a body too short), the server closes the co
 
 | Tag | Name | Body after the tag |
 |---|---|---|
-| `0x80` | `welcome` | `u8 version` (1), `u8 kind` (1 group, 2 meeting, 3 jam), `u16 you`, `u32 max_frame`, `u32 messages_per_minute`, `u32 bytes_per_minute`, `u16 max_members`, `i64 closes_at` (a meeting room: when it closes; other rooms: 0), `u16 count`, then `count` × `u16 member`: the others in the room now |
+| `0x80` | `welcome` | `u8 version` (2), `u8 kind` (1 group, 2 meeting, 3 jam), `u16 you`, `u32 max_frame`, `u32 messages_per_minute`, `u32 bytes_per_minute`, `u16 max_members`, `i64 closes_at` (a meeting room: when it closes; other rooms: 0), `u16 count`, then `count` × `u16 member`: the others in the room now |
 | `0x81` | `joined` | `u16 member` |
 | `0x82` | `left` | `u16 member` |
 | `0x83` | `message` | `u16 from`, `u8 to` (0 everyone, 1 you alone), `payload` exactly as sent |
 | `0x84` | `time` | `i64 t1` (as sent), `i64 t2` (when the request arrived), `i64 t3` (when the answer left) |
-| `0x85` | `kept` | `u8 present` (0 nothing stored, 1 stored), then the `blob` if present |
+| `0x85` | `kept` | `u8 state` (0 empty, 1 copy, 2 off), then the `blob` for 1 or the 32-byte marker for 2 |
 | `0x86` | `done` | `u8 tag` of the request it answers (`0x05` or `0x06`) |
 | `0x87` | `refused` | `u8 tag` of the refused request, `u16 code`, `u32 retry_after_ms` (0 when waiting does not help) |
 
 A server may add tags in a later version only with a new `v`. A client ignores nothing silently: an
-unknown tag from a server speaking `v=1` is a bug.
+unknown tag from a server speaking `v=2` is a bug.
 
 ### Members
 
@@ -134,12 +134,14 @@ on the default: the `welcome` does not state it.
 - `kept_swap`: a `kept_put` that names what it replaces, so a device never overwrites a copy it did not
   read. The secret is checked as for `kept_put`. The blob is stored only when `replaces` matches: 0 when
   nothing is stored and the copy was not turned off, 1 with the SHA-256 of the stored blob, 2 when no
-  blob is stored (turned off or not). Otherwise the answer is `refused` `changed`, or `kept_off` while
+  blob is stored and any off marker matches the one supplied. Otherwise the answer is `refused` `changed`, or `kept_off` while
   the copy is turned off: the device reads the copy again, merges it into its own and swaps again.
 - `kept_off`: the secret is checked as for `kept_put`; the blob is deleted and an off marker is stored
   instead. While it is there, `kept_put` and every `kept_swap` but one with `replaces` 2 are refused
   `kept_off`, so a device that missed the change does not save the copy again. A `kept_swap` with
-  `replaces` 2 stores its blob and removes the marker. `kept_get` reads nothing while it is off.
+  `replaces` 2 must name the exact marker it removes. Clients use a distinct opaque marker for each
+  opt-out so retrying a save after a lost reply cannot undo a later opt-out. `kept_get` returns the marker while off.
+  A different marker requires fresh approval to re-enable. A version 1 empty marker reads as 32 zero bytes.
 - `kept_get`: needs no secret. Any member of the group room may read it.
 - A copy, or the off marker, is deleted 8 weeks after the last time any member connected to the room. While members are
   connected it is kept.
@@ -259,7 +261,7 @@ declares `https://<server>/jam` as a verified app link then opens such links dir
 
 | Path | What |
 |---|---|
-| `GET /` | A one-line text that this is a nori sync server, and the protocol versions it speaks: `nori-sync v1` |
+| `GET /` | A one-line text that this is a nori sync server, and the protocol versions it speaks: `nori-sync v2` |
 | `GET /jam` | The invite page |
 | `GET /.well-known/assetlinks.json` | Android app links, when configured; 404 otherwise |
 | `GET /stats` | Self-hosted only: the operator's counts, in Prometheus text format. Never anything about a user |

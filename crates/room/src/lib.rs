@@ -16,13 +16,13 @@ pub use platform::{Alarm, Count, Key, Platform, Unavailable};
 pub use room::{Member, Room};
 
 /// The protocol version this server speaks.
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 
 /// The jam invite page, served at `/jam` by every shell.
 pub const INVITE_PAGE: &str = include_str!("invite.html");
 
 /// What `GET /` answers.
-pub const ABOUT: &str = "nori-sync v1\n";
+pub const ABOUT: &str = "nori-sync v2\n";
 
 /// The text frame a browser sends to keep its connection up, and the answer. A shell answers it without
 /// waking the room.
@@ -136,7 +136,7 @@ impl Refusal {
     }
 }
 
-/// A connect request that names a room: `/room/<name>?v=1&kind=<kind>`.
+/// A connect request that names a room: `/room/<name>?v=2&kind=<kind>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connect<'a> {
     pub name: &'a str,

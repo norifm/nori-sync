@@ -474,7 +474,7 @@ fn a_copy_turned_off_refuses_every_save_until_it_is_turned_on() {
     rig.take(a);
     let secret = [1; SECRET_LEN];
     rig.send(a, Request::KeptPut { secret: &secret, blob: b"v1" });
-    rig.send(a, Request::KeptOff { secret: &secret });
+    rig.send(a, Request::KeptOff { secret: &secret, marker: &[3; 32] });
     assert_eq!(rig.take(a), [Answer::Done(RequestKind::KeptPut).encode(), Answer::Done(RequestKind::KeptOff).encode()]);
     rig.send(b, Request::KeptGet);
     // A device that missed it, old or new, saves nothing.
@@ -482,14 +482,16 @@ fn a_copy_turned_off_refuses_every_save_until_it_is_turned_on() {
     rig.send(b, Request::KeptSwap { secret: &secret, replaces: Replaces::Nothing, blob: b"stale" });
     assert_eq!(
         rig.take(b),
-        [Answer::Kept(None).encode(), refused(RequestKind::KeptPut, Refusal::KeptOff, 0), refused(RequestKind::KeptSwap, Refusal::KeptOff, 0)]
+        [Answer::Off(&[3; 32]).encode(), refused(RequestKind::KeptPut, Refusal::KeptOff, 0), refused(RequestKind::KeptSwap, Refusal::KeptOff, 0)]
     );
     assert!(rig.shell.store.contains_key(&Key::Off) && !rig.shell.store.contains_key(&Key::Kept));
-    rig.send(b, Request::KeptSwap { secret: &secret, replaces: Replaces::Off, blob: b"on again" });
+    rig.send(b, Request::KeptSwap { secret: &secret, replaces: Replaces::Off(&[3; 32]), blob: b"on again" });
     rig.send(b, Request::KeptGet);
     assert_eq!(rig.take(b), [Answer::Done(RequestKind::KeptSwap).encode(), Answer::Kept(Some(b"on again")).encode()]);
     assert!(!rig.shell.store.contains_key(&Key::Off));
-    rig.send(a, Request::KeptOff { secret: &secret });
+    rig.send(a, Request::KeptOff { secret: &secret, marker: &[4; 32] });
+    rig.send(b, Request::KeptSwap { secret: &secret, replaces: Replaces::Off(&[3; 32]), blob: b"old retry" });
+    assert_eq!(rig.take(b), [refused(RequestKind::KeptSwap, Refusal::KeptOff, 0)]);
     rig.send(a, Request::KeptDelete { secret: &secret });
     rig.take(a);
     assert!(rig.shell.store.is_empty(), "a delete takes the marker too");
@@ -517,7 +519,7 @@ fn a_kept_copy_is_deleted_weeks_after_the_last_connection() {
 fn reconnecting_restores_a_missing_expiry_alarm() {
     let mut rig = Rig::new();
     let (a, _) = rig.member(Kind::Group);
-    rig.send(a, Request::KeptOff { secret: &[1; SECRET_LEN] });
+    rig.send(a, Request::KeptOff { secret: &[1; SECRET_LEN], marker: &[3; 32] });
     rig.leave(a);
     rig.shell.alarm = None;
     rig.wait(DAY);
@@ -608,15 +610,15 @@ fn connect_requests_are_read_or_refused() {
     let path = format!("/room/{name}");
     let plus = format!("/room/{}", "+".repeat(43));
     let path = path.as_str();
-    assert_eq!(parse_connect(path, Some("kind=meeting&v=1")), Some(Ok(Connect { name: &name, kind: Kind::Meeting })));
+    assert_eq!(parse_connect(path, Some("kind=meeting&v=2")), Some(Ok(Connect { name: &name, kind: Kind::Meeting })));
     for (path, query, refusal) in [
-        (path, Some("v=2&kind=jam"), Refusal::VersionUnsupported),
+        (path, Some("v=3&kind=jam"), Refusal::VersionUnsupported),
         (path, Some("kind=jam"), Refusal::VersionUnsupported),
         (path, None, Refusal::VersionUnsupported),
-        (path, Some("v=1&kind=party"), Refusal::BadRequest),
-        (path, Some("v=1"), Refusal::BadRequest),
-        ("/room/short", Some("v=1&kind=jam"), Refusal::BadRequest),
-        (&plus, Some("v=1&kind=jam"), Refusal::BadRequest),
+        (path, Some("v=2&kind=party"), Refusal::BadRequest),
+        (path, Some("v=2"), Refusal::BadRequest),
+        ("/room/short", Some("v=2&kind=jam"), Refusal::BadRequest),
+        (&plus, Some("v=2&kind=jam"), Refusal::BadRequest),
     ] {
         assert_eq!(parse_connect(path, query), Some(Err(refusal)), "{path} {query:?}");
     }

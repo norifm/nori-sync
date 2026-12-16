@@ -57,6 +57,7 @@ pub enum Request<'a> {
     },
     /// Deletes the copy and leaves the off marker, which refuses every save but a [`Replaces::Off`].
     KeptOff {
+        marker: &'a [u8; HASH_LEN],
         secret: &'a [u8; SECRET_LEN],
     },
 }
@@ -69,7 +70,7 @@ pub enum Replaces<'a> {
     /// The copy with this SHA-256.
     Copy(&'a [u8; HASH_LEN]),
     /// No copy: the member turns keeping one on again, over the off marker if there is one.
-    Off,
+    Off(&'a [u8; HASH_LEN]),
 }
 
 /// Which request a `done` or `refused` answers: the request's tag.
@@ -142,12 +143,18 @@ impl<'a> Request<'a> {
                         let (hash, blob) = rest.split_first_chunk::<HASH_LEN>()?;
                         (Replaces::Copy(hash), blob)
                     }
-                    2 => (Replaces::Off, rest),
+                    2 => {
+                        let (marker, blob) = rest.split_first_chunk::<HASH_LEN>()?;
+                        (Replaces::Off(marker), blob)
+                    }
                     _ => return None,
                 };
                 Request::KeptSwap { secret, replaces, blob }
             }
-            tag::KEPT_OFF if body.len() == SECRET_LEN => Request::KeptOff { secret: body.first_chunk()? },
+            tag::KEPT_OFF => {
+                let (secret, marker) = body.split_first_chunk::<SECRET_LEN>()?;
+                Request::KeptOff { secret, marker: marker.try_into().ok()? }
+            }
             _ => return None,
         })
     }
@@ -187,13 +194,17 @@ impl<'a> Request<'a> {
                         out.push(1);
                         out.extend_from_slice(*hash);
                     }
-                    Replaces::Off => out.push(2),
+                    Replaces::Off(marker) => {
+                        out.push(2);
+                        out.extend_from_slice(*marker);
+                    }
                 }
                 out.extend_from_slice(blob);
             }
-            Request::KeptOff { secret } => {
+            Request::KeptOff { secret, marker } => {
                 out.push(tag::KEPT_OFF);
                 out.extend_from_slice(*secret);
+                out.extend_from_slice(*marker);
             }
         }
         out
@@ -231,6 +242,7 @@ pub enum Answer<'a> {
     Message { from: u16, to: To, payload: &'a [u8] },
     Time { t1: i64, t2: i64, t3: i64 },
     Kept(Option<&'a [u8]>),
+    Off(&'a [u8; HASH_LEN]),
     Done(RequestKind),
     Refused { request: RequestKind, refusal: Refusal, retry_after_ms: u32 },
 }
@@ -303,6 +315,10 @@ impl<'a> Answer<'a> {
                     out.extend_from_slice(&t.to_be_bytes());
                 }
             }
+            Answer::Off(marker) => {
+                out.extend_from_slice(&[tag::KEPT, 2]);
+                out.extend_from_slice(*marker);
+            }
             Answer::Kept(blob) => {
                 out.push(tag::KEPT);
                 match blob {
@@ -356,6 +372,7 @@ impl<'a> Answer<'a> {
                 return match r.u8()? {
                     0 => r.end().map(|_| Answer::Kept(None)),
                     1 => Some(Answer::Kept(Some(r.0))),
+                    2 => Some(Answer::Off(r.0.try_into().ok()?)),
                     _ => None,
                 };
             }
@@ -384,8 +401,8 @@ mod tests {
             Request::KeptDelete { secret: &secret },
             Request::KeptSwap { secret: &secret, replaces: Replaces::Nothing, blob: b"blob" },
             Request::KeptSwap { secret: &secret, replaces: Replaces::Copy(&[9; HASH_LEN]), blob: b"" },
-            Request::KeptSwap { secret: &secret, replaces: Replaces::Off, blob: b"blob" },
-            Request::KeptOff { secret: &secret },
+            Request::KeptSwap { secret: &secret, replaces: Replaces::Off(&[7; HASH_LEN]), blob: b"blob" },
+            Request::KeptOff { secret: &secret, marker: &[7; HASH_LEN] },
         ] {
             assert_eq!(Request::parse(&request.encode()), Some(request.clone()));
         }
@@ -394,7 +411,7 @@ mod tests {
     #[test]
     fn answers_read_back() {
         let welcome = Welcome {
-            version: 1,
+            version: crate::VERSION,
             kind: Kind::Meeting,
             you: 3,
             max_frame: 65536,
@@ -412,6 +429,7 @@ mod tests {
             Answer::Time { t1: 1, t2: 2, t3: 3 },
             Answer::Kept(None),
             Answer::Kept(Some(b"")),
+            Answer::Off(&[8; HASH_LEN]),
             Answer::Done(RequestKind::KeptPut),
             Answer::Refused { request: RequestKind::SendTo, refusal: Refusal::NoMember, retry_after_ms: 0 },
         ] {

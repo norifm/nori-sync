@@ -13,7 +13,7 @@ pub enum Key {
     Seen,
     /// When a meeting room opened, µs, big-endian.
     Opened,
-    /// A group turned its kept copy off: saves are refused until one turns it on again. Empty.
+    /// The 32-byte marker for the opt-out a re-enable must name.
     Off,
 }
 

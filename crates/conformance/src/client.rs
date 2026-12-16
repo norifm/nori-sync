@@ -59,7 +59,7 @@ impl Client {
     }
 
     pub async fn connect(base: &str, name: &str, kind: Kind) -> Result<Client, String> {
-        Client::connect_query(base, name, &format!("v=1&kind={}", kind.query())).await
+        Client::connect_query(base, name, &format!("v=2&kind={}", kind.query())).await
     }
 
     /// Connects and reads the welcome.

@@ -123,22 +123,22 @@ async fn pages(o: &Options) -> Check {
 async fn connect_refusals(o: &Options) -> Check {
     let name = room_name();
     for (query, refusal) in [
-        ("v=2&kind=group", Refusal::VersionUnsupported),
+        ("v=3&kind=group", Refusal::VersionUnsupported),
         ("kind=group", Refusal::VersionUnsupported),
-        ("v=1&kind=party", Refusal::BadRequest),
-        ("v=1", Refusal::BadRequest),
+        ("v=2&kind=party", Refusal::BadRequest),
+        ("v=2", Refusal::BadRequest),
     ] {
         let mut client = Client::connect_query(&o.base, &name, query).await?;
         client.expect_closed(refusal).await.map_err(|e| format!("{query}: {e}"))?;
     }
-    let mut client = Client::connect_query(&o.base, "too-short", "v=1&kind=jam").await?;
+    let mut client = Client::connect_query(&o.base, "too-short", "v=2&kind=jam").await?;
     client.expect_closed(Refusal::BadRequest).await.map_err(|e| format!("a short name: {e}"))
 }
 
 async fn members_and_messages(o: &Options) -> Check {
     let name = room_name();
     let (mut a, wa) = Client::join(&o.base, &name, Kind::Group).await?;
-    ensure(wa.version == 1 && wa.kind == Kind::Group && wa.others.is_empty() && wa.closes_at.is_none(), || format!("{wa:?}"))?;
+    ensure(wa.version == 2 && wa.kind == Kind::Group && wa.others.is_empty() && wa.closes_at.is_none(), || format!("{wa:?}"))?;
     let (mut b, wb) = Client::join(&o.base, &name, Kind::Group).await?;
     ensure(wb.others == [wa.you] && wb.you != wa.you, || format!("{wb:?}"))?;
     a.expect(Answer::Joined(wb.you)).await?;
@@ -337,12 +337,15 @@ async fn kept_copy(o: &Options) -> Check {
     let first: [u8; 32] = sha2::Sha256::digest(&blob).into();
     a.send(Request::KeptSwap { secret: &right, replaces: Replaces::Copy(&first), blob: b"late" }).await?;
     a.expect(Answer::Refused { request: RequestKind::KeptSwap, refusal: Refusal::Changed, retry_after_ms: 0 }).await?;
-    a.send(Request::KeptOff { secret: &right }).await?;
+    a.send(Request::KeptOff { secret: &right, marker: &[3; 32] }).await?;
     a.expect(Answer::Done(RequestKind::KeptOff)).await?;
     b.send(Request::KeptPut { secret: &right, blob: b"stale" }).await?;
     b.expect(Answer::Refused { request: RequestKind::KeptPut, refusal: Refusal::KeptOff, retry_after_ms: 0 }).await?;
-    ensure(b.kept().await?.is_none(), || "turned off, yet a copy is there".into())?;
-    b.send(Request::KeptSwap { secret: &right, replaces: Replaces::Off, blob: b"second" }).await?;
+    b.send(Request::KeptGet).await?;
+    b.expect(Answer::Off(&[3; 32])).await?;
+    b.send(Request::KeptSwap { secret: &right, replaces: Replaces::Off(&[2; 32]), blob: b"old retry" }).await?;
+    b.expect(Answer::Refused { request: RequestKind::KeptSwap, refusal: Refusal::KeptOff, retry_after_ms: 0 }).await?;
+    b.send(Request::KeptSwap { secret: &right, replaces: Replaces::Off(&[3; 32]), blob: b"second" }).await?;
     b.expect(Answer::Done(RequestKind::KeptSwap)).await?;
     // Two devices save over the same version. Only one may hear that its change stuck.
     let second = sha2::Sha256::digest(b"second").into();
