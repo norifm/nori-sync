@@ -226,25 +226,28 @@ answer, and a connection that sends twice its limit in a minute is closed.
 
 ## The invite page
 
-`GET /jam` serves one static HTML page with its script and style inline. It makes no other request and
-holds no analytics. It is the same on every server.
+The public player opens invitations at `https://app.norifm.com/jam`. The public relay redirects
+`https://sync.norifm.com/jam` there with a 302 and no fragment in the Location header. The browser
+carries the original fragment across the redirect. Self-hosted relays serve their own invite page,
+or the operator can serve the web player at that address.
 
 An invite link has this shape:
 
 ```
-https://<server>/jam#s=<server>&k=<key>
+https://<player>/jam#s=<server>&k=<key>&h=<host>
 ```
 
 | Part | Value |
 |---|---|
-| `<server>` before `/jam` | The sync server's address, scheme and host (and port, and a path prefix if it has one) |
-| `s` | The same address, percent-encoded (`https%3A%2F%2Fsync.example`) |
+| `<player>` | The public web app for the public relay, otherwise the operator's server including any path prefix |
+| `s` | The sync server's address, percent-encoded (`https%3A%2F%2Fsync.example`) |
+| `h` | The host's public verification key |
 | `k` | The jam's key, as the client encodes it (base64url fits without escaping). The client derives the jam room's name from it |
 | More `name=value` pairs | Allowed; the page passes them on unchanged |
 
 Everything after `#` stays in the browser: the server never receives it.
 
-The page hands the fragment, unchanged, to the app:
+The standalone invite page hands the fragment unchanged to the app.
 
 | Where | How |
 |---|---|
@@ -252,7 +255,7 @@ The page hands the fragment, unchanged, to the app:
 | Elsewhere | **Open in nori** is the link `nori://jam?<fragment>`. **Copy link** copies the whole invite link, for a client that takes a pasted link |
 | No `s` or no `k` in the fragment | The page says the link is incomplete |
 
-So an app receives `nori://jam?s=<server>&k=<key>[&...]`, the same query as today's octo-fiesta invite
+So an app receives `nori://jam?s=<server>&k=<key>&h=<host>[&...]`, the same query as today's octo-fiesta invite
 (`/nori/jam#s=...&k=...`). A client accepts both the page link and the `nori://jam` link.
 
 When the server is configured with Android app-link fingerprints (see the README), it also serves

@@ -19,6 +19,9 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     let url = req.url()?;
     match url.path() {
         "/" => text(nori_sync_room::ABOUT),
+        // Old public invitations point at the relay. A redirect without a fragment lets
+        // the browser carry the key to the player without sending it to either server.
+        "/jam" if url.host_str() == Some("sync.norifm.com") => Response::redirect_with_status(Url::parse("https://app.norifm.com/jam")?, 302),
         "/jam" => invite_page(),
         "/.well-known/assetlinks.json" => {
             let list = |name: &str| env.var(name).map(|v| nori_sync_room::setting_list(&v.to_string())).unwrap_or_default();

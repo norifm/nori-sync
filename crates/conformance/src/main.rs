@@ -3,7 +3,7 @@
 //! starts either with the short limits the checks expect.
 //!
 //! ```text
-//! nori-sync-conformance <ws://host:port> [--events-log FILE] [--expect-unload] [--kept-seconds N] [--only NAME,...]
+//! nori-sync-conformance <ws://host:port> [--events-log FILE] [--expect-unload] [--public-invites] [--kept-seconds N] [--only NAME,...]
 //! ```
 //!
 //! `--events-log` is the server's output with debug events on: a `room event` line each time a room's
@@ -24,6 +24,7 @@ struct Options {
     base: String,
     events_log: Option<String>,
     expect_unload: bool,
+    public_invites: bool,
     kept_seconds: Option<u64>,
 }
 
@@ -54,12 +55,13 @@ const CHECKS: [(&str, CheckFn); 15] = checks![
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let mut options = Options { base: String::new(), events_log: None, expect_unload: false, kept_seconds: None };
+    let mut options = Options { base: String::new(), events_log: None, expect_unload: false, public_invites: false, kept_seconds: None };
     let mut only: Option<Vec<String>> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--events-log" => options.events_log = args.next(),
             "--expect-unload" => options.expect_unload = true,
+            "--public-invites" => options.public_invites = true,
             "--kept-seconds" => options.kept_seconds = args.next().and_then(|s| s.parse().ok()),
             "--only" => only = args.next().map(|s| s.split(',').map(str::to_string).collect()),
             base if !base.starts_with("--") => options.base = base.trim_end_matches('/').to_string(),
@@ -70,7 +72,9 @@ fn main() {
         }
     }
     if options.base.is_empty() {
-        eprintln!("usage: nori-sync-conformance <ws://host:port> [--events-log FILE] [--expect-unload] [--kept-seconds N] [--only NAME,...]");
+        eprintln!(
+            "usage: nori-sync-conformance <ws://host:port> [--events-log FILE] [--expect-unload] [--public-invites] [--kept-seconds N] [--only NAME,...]"
+        );
         std::process::exit(2);
     }
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
@@ -111,9 +115,15 @@ async fn pages(o: &Options) -> Check {
     let (status, _, body) = http_get(&base, "/").await?;
     ensure(status == 200 && body == nori_sync_room::ABOUT, || format!("GET / gave {status} {body:?}"))?;
     let (status, head, body) = http_get(&base, "/jam").await?;
-    ensure(status == 200 && body == nori_sync_room::INVITE_PAGE, || format!("GET /jam gave {status}, not the page"))?;
-    ensure(head.contains("content-type: text/html"), || "the page is not HTML".into())?;
-    ensure(head.contains("content-security-policy: default-src 'none'"), || "the page has no Content-Security-Policy".into())?;
+    if o.public_invites {
+        ensure(status == 302 && head.lines().any(|line| line == "location: https://app.norifm.com/jam"), || {
+            format!("GET /jam gave {status} without a redirect to the public player")
+        })?;
+    } else {
+        ensure(status == 200 && body == nori_sync_room::INVITE_PAGE, || format!("GET /jam gave {status}, not the page"))?;
+        ensure(head.contains("content-type: text/html"), || "the page is not HTML".into())?;
+        ensure(head.contains("content-security-policy: default-src 'none'"), || "the page has no Content-Security-Policy".into())?;
+    }
     let (status, _, _) = http_get(&base, "/nothing-here").await?;
     ensure(status == 404, || format!("an unknown path gave {status}"))?;
     let (status, _, _) = http_get(&base, "/.well-known/assetlinks.json").await?;

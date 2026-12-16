@@ -54,7 +54,8 @@ case "$shell" in
     (cd cloudflare && npx wrangler deploy --dry-run --env test --outdir "$work/dry-run" >"$log" 2>&1) || { cat "$log" >&2; exit 1; }
     (cd cloudflare && exec npx wrangler dev --env test --local --ip 127.0.0.1 --port "$port" --show-interactive-dev-session=false) >"$log" 2>&1 &
     server=$!
-    suite+=(--expect-unload)
+    # Wrangler dev uses the public host in the configured route.
+    suite+=(--expect-unload --public-invites)
     ;;
   *) echo "unknown shell $shell" >&2; exit 2 ;;
 esac
