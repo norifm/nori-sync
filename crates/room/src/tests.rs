@@ -610,9 +610,10 @@ fn connect_requests_are_read_or_refused() {
     let path = format!("/room/{name}");
     let plus = format!("/room/{}", "+".repeat(43));
     let path = path.as_str();
-    assert_eq!(parse_connect(path, Some("kind=meeting&v=2")), Some(Ok(Connect { name: &name, kind: Kind::Meeting })));
+    assert_eq!(parse_connect(path, Some("kind=meeting&v=2")), Some(Ok(Connect { name: &name, kind: Kind::Meeting, version: 2 })));
+    assert_eq!(parse_connect(path, Some("kind=group&v=2&max_v=3")), Some(Ok(Connect { name: &name, kind: Kind::Group, version: 3 })));
     for (path, query, refusal) in [
-        (path, Some("v=3&kind=jam"), Refusal::VersionUnsupported),
+        (path, Some("v=4&kind=jam"), Refusal::VersionUnsupported),
         (path, Some("kind=jam"), Refusal::VersionUnsupported),
         (path, None, Refusal::VersionUnsupported),
         (path, Some("v=2&kind=party"), Refusal::BadRequest),
@@ -649,4 +650,30 @@ fn asset_links_name_the_apps_and_only_well_formed_fingerprints() {
     for bad in ["dev.nori\"", "dev..nori", "1dev.nori"] {
         assert_eq!(asset_links(&[bad.to_string()], std::slice::from_ref(&good)), None, "{bad}");
     }
+}
+
+#[test]
+fn retirement_reaches_every_connection_and_survives_old_writes() {
+    use crate::frame::Replaces;
+    let mut rig = Rig::new();
+    let (a, _) = rig.member(Kind::Group);
+    let (b, _) = rig.member(Kind::Group);
+    rig.take(a);
+    let secret = &[1; SECRET_LEN];
+    rig.send(a, Request::KeptPut { secret, blob: b"old" });
+    rig.take(a);
+    let retire = |secret, blob| Request::KeptSwap { secret, replaces: Replaces::Retire { keep: false }, blob };
+    rig.send(b, retire(&[2; SECRET_LEN], b"bad"));
+    assert_eq!(rig.take(b), [refused(RequestKind::KeptSwap, Refusal::WrongSecret, 0)]);
+    rig.send(b, retire(secret, b"sealed"));
+    let reply = Answer::Retired(b"sealed").encode();
+    assert_eq!(rig.take(a), std::slice::from_ref(&reply));
+    assert_eq!(rig.take(b), std::slice::from_ref(&reply));
+    rig.send(a, retire(secret, b"other"));
+    rig.send(b, Request::KeptDelete { secret });
+    assert!(!rig.shell.store.contains_key(&Key::Kept));
+    let c = rig.join(Kind::Group);
+    assert_eq!(&rig.take(c)[1..], &[reply]);
+    rig.send(c, Request::KeptPut { secret, blob: b"old" });
+    assert_eq!(rig.shell.store[&Key::Retired], b"sealed");
 }

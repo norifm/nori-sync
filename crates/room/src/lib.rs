@@ -16,13 +16,13 @@ pub use platform::{Alarm, Count, Key, Platform, Unavailable};
 pub use room::{Member, Room};
 
 /// The protocol version this server speaks.
-pub const VERSION: u8 = 2;
+pub const VERSION: u8 = 3;
 
 /// The jam invite page, served at `/jam` by every shell.
 pub const INVITE_PAGE: &str = include_str!("invite.html");
 
 /// What `GET /` answers.
-pub const ABOUT: &str = "nori-sync v2\n";
+pub const ABOUT: &str = "nori-sync v2 v3\n";
 
 /// The text frame a browser sends to keep its connection up, and the answer. A shell answers it without
 /// waking the room.
@@ -136,9 +136,10 @@ impl Refusal {
     }
 }
 
-/// A connect request that names a room: `/room/<name>?v=2&kind=<kind>`.
+/// A connect request that names a room: `/room/<name>?v=3&kind=<kind>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connect<'a> {
+    pub version: u8,
     pub name: &'a str,
     pub kind: Kind,
 }
@@ -149,13 +150,15 @@ pub fn parse_connect<'a>(path: &'a str, query: Option<&str>) -> Option<Result<Co
     let name = path.strip_prefix("/room/")?;
     let param = |key: &str| query.unwrap_or_default().split('&').filter_map(|kv| kv.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| v);
     let version = param("v").and_then(|v| v.parse::<u8>().ok());
-    Some(if version != Some(VERSION) {
-        Err(Refusal::VersionUnsupported)
-    } else {
+    Some(if let Some(version @ (2 | VERSION)) = version {
+        // Old relays ignore max_v and reply with a v2 welcome.
+        let version = if param("max_v").and_then(|v| v.parse::<u8>().ok()).is_some_and(|v| v >= VERSION) { VERSION } else { version };
         match (valid_name(name), param("kind").and_then(Kind::from_query)) {
-            (true, Some(kind)) => Ok(Connect { name, kind }),
+            (true, Some(kind)) => Ok(Connect { name, kind, version }),
             _ => Err(Refusal::BadRequest),
         }
+    } else {
+        Err(Refusal::VersionUnsupported)
     })
 }
 

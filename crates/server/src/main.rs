@@ -115,7 +115,7 @@ async fn room(
         true => forwarded_for(&headers).unwrap_or_else(|| peer.ip().to_string()),
         false => peer.ip().to_string(),
     };
-    let connect = nori_sync_room::parse_connect(uri.path(), uri.query()).map(|c| c.map(|c| (rooms::room_key(c.name), c.kind)));
+    let connect = nori_sync_room::parse_connect(uri.path(), uri.query()).map(|c| c.map(|c| (rooms::room_key(c.name), c.kind, c.version)));
     let Some(connect) = connect else { return StatusCode::NOT_FOUND.into_response() };
     let max = server.config.max_websocket_message;
     let open = server.open.clone();

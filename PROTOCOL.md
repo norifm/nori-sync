@@ -1,4 +1,4 @@
-# The nori sync protocol, version 2
+# The nori sync protocol, version 3
 
 This page is the whole contract between a client and a nori sync server. A client written from it alone
 works with both shells: the Cloudflare Worker and the self-hosted program.
@@ -12,7 +12,7 @@ opaque blob for a group room if asked, and serves the jam invite page.
 A member opens a WebSocket to:
 
 ```
-GET /room/<name>?v=2&kind=<kind>
+GET /room/<name>?v=3&kind=<kind>
 ```
 
 over `wss://` (or `ws://` for a local server). The query's order does not matter. Other query
@@ -21,7 +21,7 @@ parameters are ignored.
 | Part | Value |
 |---|---|
 | `<name>` | The room's name: exactly 43 characters of base64url without padding (`A-Z a-z 0-9 - _`), which is 32 bytes. The client makes it (random, or a one-way fingerprint of a key). Whoever knows it can join, so it is a secret; the server never logs it |
-| `v` | The protocol version, `2`. Missing or another value: the server refuses with `version_unsupported` |
+| `v` | The protocol version, `3`. A client supporting both versions can send `v=2&max_v=3`. The server chooses 3 when offered and otherwise echoes the requested version. Existing v2 relays ignore `max_v`. Missing or another value: the server refuses with `version_unsupported` |
 | `kind` | `group`, `meeting` or `jam` (below). Missing or another value: `bad_request` |
 
 The server always completes the WebSocket handshake, also to refuse: it then closes at once with a
@@ -68,7 +68,7 @@ and so may the `kept` answer.
 | `0x04` | `kept_get` | nothing | `kept` |
 | `0x05` | `kept_put` | 32 bytes `secret`, `blob` | `done` (`0x05`) or `refused` |
 | `0x06` | `kept_delete` | 32 bytes `secret` | `done` (`0x06`) or `refused` |
-| `0x07` | `kept_swap` | 32 bytes `secret`, `u8 replaces` (0 nothing stored, 1 a copy, 2 no copy, turning keeping one on), when 1 the copy's 32-byte SHA-256, when 2 the 32-byte off marker, then `blob` | `done` (`0x07`) or `refused` |
+| `0x07` | `kept_swap` | 32 bytes `secret`, `u8 replaces` (0 nothing stored, 1 a copy, 2 no copy, turning keeping one on, 3 retire with backup off, 4 retire with backup on), when 1 the copy's 32-byte SHA-256, when 2 the 32-byte off marker, then `blob` | `done` (`0x07`), `kept` state 3 for retirement, or `refused` |
 | `0x08` | `kept_off` | 32 bytes `secret`, 32 bytes `marker`, optional 32-byte copy SHA-256 | `done` (`0x08`) or `refused` |
 
 `kept_get`, `kept_put`, `kept_delete`, `kept_swap` and `kept_off` work only in a group room. In another room, and for any frame
@@ -84,12 +84,24 @@ that does not parse (an unknown tag, a body too short), the server closes the co
 | `0x82` | `left` | `u16 member` |
 | `0x83` | `message` | `u16 from`, `u8 to` (0 everyone, 1 you alone), `payload` exactly as sent |
 | `0x84` | `time` | `i64 t1` (as sent), `i64 t2` (when the request arrived), `i64 t3` (when the answer left) |
-| `0x85` | `kept` | `u8 state` (0 empty, 1 copy, 2 off), then the `blob` for 1 or the 32-byte marker for 2 |
+| `0x85` | `kept` | `u8 state` (0 empty, 1 copy, 2 off, 3 retired), then the `blob` for 1 or 3, or the 32-byte marker for 2 |
 | `0x86` | `done` | `u8 tag` of the request it answers (`0x05` or `0x06`) |
 | `0x87` | `refused` | `u8 tag` of the refused request, `u16 code`, `u32 retry_after_ms` (0 when waiting does not help) |
 
 A server may add tags in a later version only with a new `v`. A client ignores nothing silently: an
-unknown tag from a server speaking `v=2` is a bug.
+unknown tag from a server speaking `v=3` is a bug.
+
+### Removing a device (v3)
+
+A group member sends a nonempty encrypted handoff in `kept_swap` with `replaces` 3 or 4.
+Both require the room's write secret. Mode 4 is refused with `kept_off` when an opt-out is
+stored. The client can retry with backup disabled.
+
+The relay atomically replaces the old copy or opt-out with the handoff and sends it as
+`kept` state 3 to every member, including the sender, instead of `done`. These connections
+can no longer send or change the room. Future connections receive the same handoff immediately
+after `welcome` and cannot participate. The handoff has the kept copy's inactivity lifetime.
+A v2 client must upgrade to follow a handoff. No new room address or group key is sent in cleartext.
 
 ### Members
 
@@ -139,7 +151,7 @@ on the default: the `welcome` does not state it.
 - `kept_off` checks the secret as for `kept_put`. An explicit opt-out omits the hash. A retry after reading
   a copy includes its SHA-256. A missing or different copy then returns `changed` with no write and the
   client reads again. On success the blob is deleted and an off marker is stored
-  instead. While it is there, `kept_put` and every `kept_swap` but one with `replaces` 2 are refused
+  instead. While it is there, `kept_put` and every `kept_swap` except `replaces` 2 or 3 are refused
   `kept_off`, so a device that missed the change does not save the copy again. A `kept_swap` with
   `replaces` 2 must name the exact marker it removes. Clients use a distinct opaque marker for each
   opt-out so retrying a save after a lost reply cannot undo a later opt-out. `kept_get` returns the marker while off.
@@ -266,7 +278,7 @@ declares `https://<server>/jam` as a verified app link then opens such links dir
 
 | Path | What |
 |---|---|
-| `GET /` | A one-line text that this is a nori sync server, and the protocol versions it speaks: `nori-sync v2` |
+| `GET /` | A one-line text that this is a nori sync server, and the protocol versions it speaks: `nori-sync v2 v3` |
 | `GET /jam` | The invite page |
 | `GET /.well-known/assetlinks.json` | Android app links, when configured; 404 otherwise |
 | `GET /stats` | Self-hosted only: the operator's counts, in Prometheus text format. Never anything about a user |

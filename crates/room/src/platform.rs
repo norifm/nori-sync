@@ -15,12 +15,14 @@ pub enum Key {
     Opened,
     /// The 32-byte marker for the opt-out a re-enable must name.
     Off,
+    /// A sealed handoff to a new group. The old room can no longer be used.
+    Retired,
 }
 
 impl Key {
-    pub const ALL: [Key; 5] = [Key::Kept, Key::Secret, Key::Seen, Key::Opened, Key::Off];
+    pub const ALL: [Key; 6] = [Key::Kept, Key::Secret, Key::Seen, Key::Opened, Key::Off, Key::Retired];
     /// What a group room's kept copy leaves in the store.
-    pub const COPY: [Key; 4] = [Key::Kept, Key::Secret, Key::Seen, Key::Off];
+    pub const COPY: [Key; 5] = [Key::Kept, Key::Secret, Key::Seen, Key::Off, Key::Retired];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -29,6 +31,7 @@ impl Key {
             Key::Seen => "seen",
             Key::Opened => "opened",
             Key::Off => "off",
+            Key::Retired => "retired",
         }
     }
 }

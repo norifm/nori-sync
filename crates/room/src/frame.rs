@@ -66,6 +66,8 @@ pub enum Request<'a> {
 /// What a `kept_swap` says is stored now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Replaces<'a> {
+    /// Permanently seal this room for the rest of its storage lifetime.
+    Retire { keep: bool },
     /// Nothing, and no off marker.
     Nothing,
     /// The copy with this SHA-256.
@@ -140,6 +142,7 @@ impl<'a> Request<'a> {
                 let (&replaces, rest) = rest.split_first()?;
                 let (replaces, blob) = match replaces {
                     0 => (Replaces::Nothing, rest),
+                    tag @ (3 | 4) if !rest.is_empty() => (Replaces::Retire { keep: tag == 4 }, rest),
                     1 => {
                         let (hash, blob) = rest.split_first_chunk::<HASH_LEN>()?;
                         (Replaces::Copy(hash), blob)
@@ -193,6 +196,7 @@ impl<'a> Request<'a> {
                 out.extend_from_slice(*secret);
                 match replaces {
                     Replaces::Nothing => out.push(0),
+                    Replaces::Retire { keep } => out.push(if *keep { 4 } else { 3 }),
                     Replaces::Copy(hash) => {
                         out.push(1);
                         out.extend_from_slice(*hash);
@@ -248,6 +252,7 @@ pub enum Answer<'a> {
     Message { from: u16, to: To, payload: &'a [u8] },
     Time { t1: i64, t2: i64, t3: i64 },
     Kept(Option<&'a [u8]>),
+    Retired(&'a [u8]),
     Off(&'a [u8; HASH_LEN]),
     Done(RequestKind),
     Refused { request: RequestKind, refusal: Refusal, retry_after_ms: u32 },
@@ -321,6 +326,10 @@ impl<'a> Answer<'a> {
                     out.extend_from_slice(&t.to_be_bytes());
                 }
             }
+            Answer::Retired(blob) => {
+                out.extend_from_slice(&[tag::KEPT, 3]);
+                out.extend_from_slice(blob);
+            }
             Answer::Off(marker) => {
                 out.extend_from_slice(&[tag::KEPT, 2]);
                 out.extend_from_slice(*marker);
@@ -378,6 +387,7 @@ impl<'a> Answer<'a> {
                 return match r.u8()? {
                     0 => r.end().map(|_| Answer::Kept(None)),
                     1 => Some(Answer::Kept(Some(r.0))),
+                    3 if !r.0.is_empty() => Some(Answer::Retired(r.0)),
                     2 => Some(Answer::Off(r.0.try_into().ok()?)),
                     _ => None,
                 };

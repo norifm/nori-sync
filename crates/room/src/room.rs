@@ -85,13 +85,18 @@ impl<'a, P: Platform> Room<'a, P> {
     /// A connection the shell accepted for this room, from `address`, asking for a `kind` of room: it
     /// becomes a member, or is closed with the reason.
     pub async fn join(&mut self, conn: P::Conn, kind: Kind, address: &str) {
-        if let Err(refusal) = self.admit(conn, kind, address).await {
+        self.join_version(conn, kind, address, VERSION).await;
+    }
+
+    /// Older clients can still use live rooms during a rolling upgrade.
+    pub async fn join_version(&mut self, conn: P::Conn, kind: Kind, address: &str, version: u8) {
+        if let Err(refusal) = self.admit(conn, kind, address, version).await {
             self.p.count(Count::Refused(refusal));
             self.p.close(conn, refusal);
         }
     }
 
-    async fn admit(&mut self, conn: P::Conn, kind: Kind, address: &str) -> Result<(), Refusal> {
+    async fn admit(&mut self, conn: P::Conn, kind: Kind, address: &str, version: u8) -> Result<(), Refusal> {
         let others = self.members();
         let now = self.p.now_us();
         let unavailable = |_: Unavailable| Refusal::Unavailable;
@@ -114,6 +119,7 @@ impl<'a, P: Platform> Room<'a, P> {
         if others.is_empty() && !self.p.may_open_room(address).await {
             return Err(Refusal::TooManyRooms);
         }
+        let retired = if seen.is_some() && others.is_empty() { self.p.load(Key::Retired).await.map_err(unavailable)? } else { None };
         let closes_at = match kind {
             Kind::Meeting => {
                 let opened = match opened {
@@ -145,7 +151,7 @@ impl<'a, P: Platform> Room<'a, P> {
         let me = Member::new(number, highest, kind, now);
         self.p.set_member(conn, &me);
         let welcome = Welcome {
-            version: VERSION,
+            version,
             kind,
             you: number,
             max_frame: self.limits.max_frame,
@@ -161,6 +167,9 @@ impl<'a, P: Platform> Room<'a, P> {
             self.p.send(*c, &joined);
         }
         self.p.count(Count::Joined);
+        if let Some(blob) = retired {
+            self.retire(&blob);
+        }
         if others.is_empty() {
             self.p.count(Count::RoomOpened);
         }
@@ -268,8 +277,19 @@ impl<'a, P: Platform> Room<'a, P> {
         Ok(())
     }
 
-    /// Stores `blob` as the kept copy: a `kept_put` (`replaces` None) over whatever is stored but the off
-    /// marker, a `kept_swap` only over what it names.
+    // A disconnected device may need the same handoff later. No connection
+    // can publish to the old room or replace a committed handoff.
+    fn retire(&mut self, blob: &[u8]) {
+        let reply = Answer::Retired(blob).encode();
+        for (c, mut member) in self.members() {
+            member.gone = true;
+            self.p.set_member(c, &member);
+            self.p.send(c, &reply);
+            self.p.count(Count::Left);
+        }
+    }
+
+    /// Store the kept copy or retire the room with a sealed handoff.
     async fn put_kept(
         &mut self,
         conn: P::Conn,
@@ -284,6 +304,15 @@ impl<'a, P: Platform> Room<'a, P> {
             return Ok(());
         }
         let Ok(new_secret) = self.secret(conn, request, secret).await? else { return Ok(()) };
+        if let Some(Replaces::Retire { keep }) = replaces {
+            if keep && self.p.load(Key::Off).await?.is_some() {
+                self.refuse(conn, request, Refusal::KeptOff, 0);
+                return Ok(());
+            }
+            self.save_copy(new_secret, (Key::Retired, blob), &[Key::Kept, Key::Off], now).await?;
+            self.retire(blob);
+            return Ok(());
+        }
         let off = self.off_marker().await?;
         let kept = if replaces.is_some() { self.p.load(Key::Kept).await? } else { None };
         let fits = match (replaces, &kept) {

@@ -133,7 +133,7 @@ async fn pages(o: &Options) -> Check {
 async fn connect_refusals(o: &Options) -> Check {
     let name = room_name();
     for (query, refusal) in [
-        ("v=3&kind=group", Refusal::VersionUnsupported),
+        ("v=4&kind=group", Refusal::VersionUnsupported),
         ("kind=group", Refusal::VersionUnsupported),
         ("v=2&kind=party", Refusal::BadRequest),
         ("v=2", Refusal::BadRequest),
@@ -148,7 +148,7 @@ async fn connect_refusals(o: &Options) -> Check {
 async fn members_and_messages(o: &Options) -> Check {
     let name = room_name();
     let (mut a, wa) = Client::join(&o.base, &name, Kind::Group).await?;
-    ensure(wa.version == 2 && wa.kind == Kind::Group && wa.others.is_empty() && wa.closes_at.is_none(), || format!("{wa:?}"))?;
+    ensure(wa.version == 3 && wa.kind == Kind::Group && wa.others.is_empty() && wa.closes_at.is_none(), || format!("{wa:?}"))?;
     let (mut b, wb) = Client::join(&o.base, &name, Kind::Group).await?;
     ensure(wb.others == [wa.you] && wb.you != wa.you, || format!("{wb:?}"))?;
     a.expect(Answer::Joined(wb.you)).await?;
@@ -383,7 +383,22 @@ async fn kept_copy(o: &Options) -> Check {
     c.send(Request::KeptDelete { secret: &right }).await?;
     c.expect(Answer::Done(RequestKind::KeptDelete)).await?;
     ensure(c.kept().await?.is_none(), || "deleted, yet still there".into())?;
+    c.send(Request::KeptOff { secret: &right, marker: &[5; 32], expected: None }).await?;
+    c.expect(Answer::Done(RequestKind::KeptOff)).await?;
+    let (mut d, wd) = Client::join(&o.base, &name, Kind::Group).await?;
+    c.expect(Answer::Joined(wd.you)).await?;
+    let retire = |keep| Request::KeptSwap { secret: &right, replaces: Replaces::Retire { keep }, blob: b"handoff" };
+    d.send(retire(true)).await?;
+    d.expect(Answer::Refused { request: RequestKind::KeptSwap, refusal: Refusal::KeptOff, retry_after_ms: 0 }).await?;
+    d.send(retire(false)).await?;
+    c.expect(Answer::Retired(b"handoff")).await?;
+    d.expect(Answer::Retired(b"handoff")).await?;
+    c.send(Request::KeptDelete { secret: &right }).await?;
     c.close().await?;
+    d.close().await?;
+    let (mut later, _) = Client::join(&o.base, &name, Kind::Group).await?;
+    later.expect(Answer::Retired(b"handoff")).await?;
+    later.close().await?;
 
     let (mut jam, _) = Client::join(&o.base, &room_name(), Kind::Jam).await?;
     jam.send(Request::KeptGet).await?;

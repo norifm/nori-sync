@@ -120,6 +120,7 @@ impl DurableObject for Room {
         let Some(Ok(connect)) = nori_sync_room::parse_connect(url.path(), url.query()) else { return Response::error("not a room", 400) };
         let address = req.headers().get("CF-Connecting-IP")?.unwrap_or_default();
         let kind = connect.kind;
+        let version = connect.version;
         let pair = WebSocketPair::new()?;
         let room = self.clone();
         // The new-room limiter awaits outside storage's input gate. Finish admission before
@@ -129,7 +130,7 @@ impl DurableObject for Room {
                 room.state.accept_web_socket(&pair.server);
                 let sockets = OnceCell::new();
                 let mut here = room.here(&sockets);
-                nori_sync_room::Room::new(&mut here, &room.limits).join(&pair.server, kind, &address).await;
+                nori_sync_room::Room::new(&mut here, &room.limits).join_version(&pair.server, kind, &address, version).await;
                 Ok(pair.client)
             })
             .await
