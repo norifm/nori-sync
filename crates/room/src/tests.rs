@@ -515,6 +515,31 @@ fn a_kept_copy_is_deleted_weeks_after_the_last_connection() {
     assert_eq!(rig.shell.alarm, None);
 }
 
+/// A device away for months still finds where its group went, and never the removed device waiting in
+/// the old room.
+#[test]
+fn a_retired_rooms_handoff_outlives_a_kept_copy() {
+    use crate::frame::Replaces;
+    let mut rig = Rig::new();
+    let (kept, retired) = (rig.limits.kept_lifetime_us, rig.limits.retired_lifetime_us);
+    assert!(retired > 2 * kept);
+    let secret = &[1; SECRET_LEN];
+    let (a, _) = rig.member(Kind::Group);
+    rig.send(a, Request::KeptPut { secret, blob: b"copy" });
+    rig.send(a, Request::KeptSwap { secret, replaces: Replaces::Retire { keep: false }, blob: b"sealed" });
+    rig.leave(a);
+    rig.wait(2 * kept);
+    let late = rig.join(Kind::Group);
+    assert_eq!(rig.take(late).last(), Some(&Answer::Retired(b"sealed").encode()), "after two copy lifetimes");
+    rig.leave(late);
+    // Its lifetime starts again with that connection, and ends.
+    rig.wait(retired - 1);
+    assert_eq!(rig.shell.store[&Key::Retired], b"sealed");
+    rig.wait(1);
+    assert!(rig.shell.store.is_empty());
+    assert_eq!(rig.shell.alarm, None);
+}
+
 #[test]
 fn reconnecting_restores_a_missing_expiry_alarm() {
     let mut rig = Rig::new();

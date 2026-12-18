@@ -26,7 +26,7 @@ There are two ways to run it, from one implementation:
 | Room names | Yes, the name is the room's address | Self-hosted: the file name is the SHA-256 of the name. Cloudflare: Durable Objects are named by it |
 | How many members a room has, when messages pass and how large they are | Yes | No |
 | Message contents | Encrypted by the devices; the server never looks inside | No |
-| A group's kept copy | An encrypted blob and its size | Yes, if the group asked for one: the blob, the SHA-256 of its write secret, and when a member last connected; once the group turns it off, only a marker saying so instead of the blob. Deleted 8 weeks after the last connection |
+| A group's kept copy | An encrypted blob and its size | Yes, if the group asked for one: the blob, the SHA-256 of its write secret, and when a member last connected; once the group turns it off, only a marker saying so instead of the blob. Deleted 8 weeks after the last connection. After a device is unpaired, an encrypted handoff to the group's new room replaces it, for 400 days after the last connection |
 | A pairing (meeting) room | | When it opened, for 65 minutes |
 
 The self-hosted server reports counts at `GET /stats`. On Cloudflare, the dashboard shows traffic
@@ -50,6 +50,7 @@ for the self-hosted program, `[vars]` in `cloudflare/wrangler.toml` for Cloudfla
 | `NORI_SYNC_MEETING_SECONDS` | 300 | How long a meeting room is open after its first connection |
 | `NORI_SYNC_MEETING_CLOSED_SECONDS` | 3600 | How long a closed meeting room refuses connections |
 | `NORI_SYNC_KEPT_SECONDS` | 4838400 | How long a kept copy outlives the last connection to its room (8 weeks) |
+| `NORI_SYNC_RETIRED_SECONDS` | 34560000 | How long the handoff of a room a device was unpaired from outlives the last connection to it (400 days) |
 | `NORI_SYNC_APP_LINK_FINGERPRINTS` | | SHA-256 fingerprints of the certificates nori's Android app is signed with, separated by commas. When set, `/.well-known/assetlinks.json` lets the app open `https://<server>/jam` links directly |
 | `NORI_SYNC_APP_LINK_PACKAGES` | dev.nori.music | The Android apps those links open, separated by commas: a build of your own under another id |
 

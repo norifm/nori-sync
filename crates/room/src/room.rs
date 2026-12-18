@@ -421,10 +421,15 @@ impl<'a, P: Platform> Room<'a, P> {
             if !self.members().is_empty() {
                 return self.p.commit(&[(Key::Seen, &now.to_be_bytes())], &[], Alarm::At(now + self.limits.kept_lifetime_us)).await;
             }
-            if now >= seen + self.limits.kept_lifetime_us {
+            let mut ends = seen + self.limits.kept_lifetime_us;
+            // Read only once a copy would go: a retired room is rare, and its handoff stays longer.
+            if now >= ends && self.p.load(Key::Retired).await?.is_some() {
+                ends = seen + self.limits.retired_lifetime_us.max(self.limits.kept_lifetime_us);
+            }
+            if now >= ends {
                 return self.p.commit(&[], &Key::COPY, Alarm::Clear).await;
             }
-            return self.p.commit(&[], &[], Alarm::At(seen + self.limits.kept_lifetime_us)).await;
+            return self.p.commit(&[], &[], Alarm::At(ends)).await;
         }
         self.p.commit(&[], &[], Alarm::Clear).await
     }

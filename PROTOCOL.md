@@ -159,6 +159,8 @@ on the default: the `welcome` does not state it.
 - `kept_get`: needs no secret. Any member of the group room may read it.
 - A copy, or the off marker, is deleted 8 weeks after the last time any member connected to the room. While members are
   connected it is kept.
+- A retirement is deleted 400 days after the last time anyone connected to the room: a device away longer than that finds the
+  old room empty and does not learn where its group went.
 - A group room that never puts a copy stores nothing at all.
 
 The 32-byte secret is the client's choice, for example a key derived from the group key. Two puts at once
