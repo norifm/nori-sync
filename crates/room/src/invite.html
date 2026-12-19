@@ -55,11 +55,20 @@ p a { color: inherit; }
   }
   open.href = "nori://jam?" + fragment;
   var copy = document.getElementById("copy");
-  if (!navigator.clipboard) return;
-  copy.hidden = false;
-  copy.addEventListener("click", function () {
-    navigator.clipboard.writeText(location.href).then(function () { copy.textContent = "Copied"; });
-  });
+  if (navigator.clipboard) {
+    copy.hidden = false;
+    copy.addEventListener("click", function () {
+      navigator.clipboard.writeText(location.href).then(function () { copy.textContent = "Copied"; });
+    });
+  }
+  // nori opens by itself only where a browser says nothing when no app takes the link: Firefox, and
+  // Chrome and its kin on macOS and Windows. Chrome on Linux asks to open xdg-open whether or not nori is
+  // there, and Safari reports a bad address, so there the button is the way.
+  function opensQuietly(ua) {
+    if (/iPhone|iPad|iPod|CrOS/.test(ua)) return false;
+    return /Firefox\//.test(ua) || (/Chrome\//.test(ua) && /Macintosh|Windows/.test(ua));
+  }
+  if (opensQuietly(navigator.userAgent)) location.href = open.href;
 })();
 </script>
 </body>

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>nori</title>
+<style>
+:root { --page: #f3f2f6; --surface: #fdfdfe; --ink: #26262a; --quiet: rgb(38 38 42 / 0.62); --line: rgb(38 38 42 / 0.14); }
+@media (prefers-color-scheme: dark) {
+  :root { --page: #101015; --surface: #1b1b20; --ink: #ecebef; --quiet: rgb(236 235 239 / 0.62); --line: rgb(236 235 239 / 0.16); }
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px 16px;
+  background: var(--page); color: var(--ink); font: 16px/1.45 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { width: 100%; max-width: 400px; background: var(--surface); border: 1px solid var(--line); border-radius: 24px; padding: 32px 24px; text-align: center; }
+h1 { font: 600 28px/1.2 Literata, Georgia, "Times New Roman", serif; margin: 0 0 24px; overflow-wrap: anywhere; }
+.button { display: block; width: 100%; border: 0; border-radius: 999px; padding: 14px; font: inherit; font-weight: 600; font-size: 17px;
+  background: var(--ink); color: var(--surface); text-decoration: none; cursor: pointer; }
+.button.quiet { background: transparent; color: var(--ink); border: 1px solid var(--line); margin-top: 12px; font-size: 16px; }
+p { color: var(--quiet); margin: 20px 0 0; font-size: 15px; }
+p a { color: inherit; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="name">nori</h1>
+  <section id="item" hidden>
+    <a id="open" class="button" href="#">Open in nori</a>
+    <a id="play" class="button quiet" href="#" rel="noreferrer" hidden>Play in the browser</a>
+  </section>
+  <p id="broken" hidden>This link is incomplete. Ask for it again.</p>
+  <p>No nori yet? Get it at <a id="get" href="https://norifm.com">norifm.com</a>.</p>
+</main>
+<script>
+(function () {
+  // Anyone can write the fragment: its values are shown as text, re-encoded before they are handed on,
+  // and only an http or https address is ever a link.
+  var params = new URLSearchParams(location.hash.slice(1));
+  var kind = params.get("t");
+  var id = params.get("i") || "";
+  var name = (params.get("n") || "").trim().slice(0, 200);
+  if (["s", "a", "p"].indexOf(kind) < 0 || !id || id.length > 256 || !name) {
+    document.getElementById("broken").hidden = false;
+    return;
+  }
+  document.getElementById("name").textContent = name;
+  document.title = name + " \u00b7 nori";
+  var web = "";
+  try {
+    var address = new URL(params.get("u") || "");
+    if ((address.protocol === "http:" || address.protocol === "https:") && address.hostname && address.href.length <= 2048) web = address.href;
+  } catch (e) {}
+  var query = "t=" + kind + "&i=" + encodeURIComponent(id) + "&n=" + encodeURIComponent(name) + (web ? "&u=" + encodeURIComponent(web) : "");
+  var open = document.getElementById("open");
+  document.getElementById("item").hidden = false;
+  if (web) {
+    var play = document.getElementById("play");
+    play.href = web;
+    play.hidden = false;
+  }
+  var ua = navigator.userAgent;
+  if (/Android/i.test(ua)) {
+    var intent = "intent://share?" + query + "#Intent;scheme=nori;package=dev.nori.music;";
+    // Without nori the button leads where the link still plays, else to where to get nori.
+    open.href = intent + "S.browser_fallback_url=" + encodeURIComponent(web || document.getElementById("get").href) + ";end";
+    // Without a tap a browser may refuse to open an app; this one has no fallback, so the page and its
+    // buttons stay.
+    location.href = intent + "end";
+    return;
+  }
+  open.href = "nori://share?" + query;
+  // nori opens by itself only where a browser says nothing when no app takes the link: Firefox, and
+  // Chrome and its kin on macOS and Windows. Chrome on Linux asks to open xdg-open whether or not nori is
+  // there, and Safari reports a bad address, so there the button is the way.
+  function opensQuietly(ua) {
+    if (/iPhone|iPad|iPod|CrOS/.test(ua)) return false;
+    return /Firefox\//.test(ua) || (/Chrome\//.test(ua) && /Macintosh|Windows/.test(ua));
+  }
+  if (opensQuietly(ua)) location.href = open.href;
+})();
+</script>
+</body>
+</html>

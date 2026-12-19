@@ -20,6 +20,8 @@ pub const VERSION: u8 = 3;
 
 /// The jam invite page, served at `/jam` by every shell.
 pub const INVITE_PAGE: &str = include_str!("invite.html");
+/// The page a nori link to a song, album or playlist opens, served at `/share` by every shell.
+pub const SHARE_PAGE: &str = include_str!("share.html");
 
 /// What `GET /` answers.
 pub const ABOUT: &str = "nori-sync v2 v3\n";
@@ -167,7 +169,8 @@ pub fn valid_name(name: &str) -> bool {
     name.len() == 43 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// The invite page's Content-Security-Policy: its own inline style and script, nothing fetched.
+/// The Content-Security-Policy of the invite page and the share page: their own inline style and script,
+/// nothing fetched.
 pub const INVITE_PAGE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
 
 /// The Android app the invite page and app links open.

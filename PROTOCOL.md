@@ -5,7 +5,7 @@ works with both shells: the Cloudflare Worker and the self-hosted program.
 
 The server keeps rooms. Members of a room send each other opaque binary payloads through it. The server
 never looks inside a payload, stores none and replays none. It also answers time requests, keeps one
-opaque blob for a group room if asked, and serves the jam invite page.
+opaque blob for a group room if asked, and serves the pages that a jam invite and a share link open.
 
 ## Connecting
 
@@ -267,6 +267,7 @@ The standalone invite page hands the fragment unchanged to the app.
 |---|---|
 | Android | It navigates at once to `intent://jam?<fragment>#Intent;scheme=nori;package=dev.nori.music;end`, which opens nori as `nori://jam?<fragment>`. Its **Open in nori** button carries the same intent with `S.browser_fallback_url` set to where to get nori |
 | Elsewhere | **Open in nori** is the link `nori://jam?<fragment>`. **Copy link** copies the whole invite link, for a client that takes a pasted link |
+| Firefox, and Chrome and its kin on macOS and Windows | The page also navigates to that link once when it loads. These browsers say nothing when no app takes the link, so the page and its buttons stay. Chrome on Linux asks to open `xdg-open` whether or not nori is installed, and Safari reports a bad address, so there the button is the only way |
 | No `s` or no `k` in the fragment | The page says the link is incomplete |
 
 So an app receives `nori://jam?s=<server>&k=<key>&h=<host>[&...]`, the same query as today's octo-fiesta invite
@@ -274,7 +275,35 @@ So an app receives `nori://jam?s=<server>&k=<key>&h=<host>[&...]`, the same quer
 
 When the server is configured with Android app-link fingerprints (see the README), it also serves
 `/.well-known/assetlinks.json` for `dev.nori.music`, or the packages it is configured with. An app that
-declares `https://<server>/jam` as a verified app link then opens such links directly, without the page.
+declares `https://<server>/jam` or `https://<server>/share` as a verified app link then opens such links
+directly, without the page.
+
+## The share page
+
+A link to a song, an album or a playlist opens at `/share`, served and redirected like `/jam`: the
+public relay sends `https://sync.norifm.com/share` to `https://app.norifm.com/share`, and a self-hosted
+relay serves its own page.
+
+```
+https://<player>/share#t=<kind>&i=<id>&n=<name>[&u=<address>]
+```
+
+| Part | Value |
+|---|---|
+| `t` | `s` for a song, `a` for an album, `p` for a playlist |
+| `i` | The item's id in the sender's library, percent-encoded, at most 256 bytes |
+| `n` | The item's name, percent-encoded. The page shows at most 200 characters of it |
+| `u` | Optional: the address where the sender's server plays the item for anyone, percent-encoded. Only an `http` or `https` address of at most 2048 characters counts |
+
+Anyone can write such a link, so the page treats every value as text. It shows the name, offers
+**Open in nori** as `nori://share?t=...&i=...&n=...[&u=...]` built again from the checked values, and
+offers **Play in the browser** only for a `u` that passed the check. It opens nori by itself where the
+invite page does. On Android the button's fallback is `u` when there is one. The page loads nothing
+and sends nothing: the item never reaches the server. A fragment without a known `t`, an `i` or an `n`
+shows that the link is incomplete.
+
+An app that receives the link opens the item when its library holds one with that id and name, and
+otherwise opens `u` in the browser or says the item is not in the library.
 
 ## Other paths
 
@@ -282,6 +311,7 @@ declares `https://<server>/jam` as a verified app link then opens such links dir
 |---|---|
 | `GET /` | A one-line text that this is a nori sync server, and the protocol versions it speaks: `nori-sync v2 v3` |
 | `GET /jam` | The invite page |
+| `GET /share` | The share page |
 | `GET /.well-known/assetlinks.json` | Android app links, when configured; 404 otherwise |
 | `GET /stats` | Self-hosted only: the operator's counts, in Prometheus text format. Never anything about a user |
 

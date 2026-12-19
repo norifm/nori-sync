@@ -124,6 +124,16 @@ async fn pages(o: &Options) -> Check {
         ensure(head.contains("content-type: text/html"), || "the page is not HTML".into())?;
         ensure(head.contains("content-security-policy: default-src 'none'"), || "the page has no Content-Security-Policy".into())?;
     }
+    let (status, head, body) = http_get(&base, "/share").await?;
+    if o.public_invites {
+        ensure(status == 302 && head.lines().any(|line| line == "location: https://app.norifm.com/share"), || {
+            format!("GET /share gave {status} without a redirect to the public player")
+        })?;
+    } else {
+        ensure(status == 200 && body == nori_sync_room::SHARE_PAGE, || format!("GET /share gave {status}, not the page"))?;
+        ensure(head.contains("content-type: text/html"), || "the share page is not HTML".into())?;
+        ensure(head.contains("content-security-policy: default-src 'none'"), || "the share page has no Content-Security-Policy".into())?;
+    }
     let (status, _, _) = http_get(&base, "/nothing-here").await?;
     ensure(status == 404, || format!("an unknown path gave {status}"))?;
     let (status, _, _) = http_get(&base, "/.well-known/assetlinks.json").await?;

@@ -6,8 +6,8 @@ Devices encrypt every message before they send it. The server passes the message
 them.
 
 The server keeps rooms. Each room passes messages between its members, answers time requests, and can
-keep one encrypted copy of a group's profiles. It also serves the page that a jam invite opens. It does
-nothing else, and it never carries music.
+keep one encrypted copy of a group's profiles. It also serves the pages that a jam invite and a share
+link open. It does nothing else, and it never carries music.
 
 [PROTOCOL.md](PROTOCOL.md) is the full protocol, enough to write a client.
 
@@ -51,7 +51,7 @@ for the self-hosted program, `[vars]` in `cloudflare/wrangler.toml` for Cloudfla
 | `NORI_SYNC_MEETING_CLOSED_SECONDS` | 3600 | How long a closed meeting room refuses connections |
 | `NORI_SYNC_KEPT_SECONDS` | 4838400 | How long a kept copy outlives the last connection to its room (8 weeks) |
 | `NORI_SYNC_RETIRED_SECONDS` | 34560000 | How long the handoff of a room a device was unpaired from outlives the last connection to it (400 days) |
-| `NORI_SYNC_APP_LINK_FINGERPRINTS` | | SHA-256 fingerprints of the certificates nori's Android app is signed with, separated by commas. When set, `/.well-known/assetlinks.json` lets the app open `https://<server>/jam` links directly |
+| `NORI_SYNC_APP_LINK_FINGERPRINTS` | | SHA-256 fingerprints of the certificates nori's Android app is signed with, separated by commas. When set, `/.well-known/assetlinks.json` lets the app open `https://<server>/jam` and `https://<server>/share` links directly |
 | `NORI_SYNC_APP_LINK_PACKAGES` | dev.nori.music | The Android apps those links open, separated by commas: a build of your own under another id |
 
 The new-rooms limit is generous on purpose: a carrier or a campus puts thousands of people behind one
@@ -193,7 +193,7 @@ takes a player to start audio are separate.
 
 | Path | What |
 |---|---|
-| `crates/room` | The room logic, platform-free: members, delivery, kinds and lifetimes, limits, time, the kept copy, the frames, the invite page |
+| `crates/room` | The room logic, platform-free: members, delivery, kinds and lifetimes, limits, time, the kept copy, the frames, the invite page and the share page |
 | `crates/server` | The self-hosted program |
 | `crates/conformance` | The conformance suite |
 | `cloudflare` | The Worker and its Durable Object; its own Cargo workspace, built to WebAssembly |

@@ -22,7 +22,10 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         // Old public invitations point at the relay. A redirect without a fragment lets
         // the browser carry the key to the player without sending it to either server.
         "/jam" if url.host_str() == Some("sync.norifm.com") => Response::redirect_with_status(Url::parse("https://app.norifm.com/jam")?, 302),
-        "/jam" => invite_page(),
+        "/jam" => page(nori_sync_room::INVITE_PAGE),
+        // A link's item is in its fragment, which the browser carries across the redirect the same way.
+        "/share" if url.host_str() == Some("sync.norifm.com") => Response::redirect_with_status(Url::parse("https://app.norifm.com/share")?, 302),
+        "/share" => page(nori_sync_room::SHARE_PAGE),
         "/.well-known/assetlinks.json" => {
             let list = |name: &str| env.var(name).map(|v| nori_sync_room::setting_list(&v.to_string())).unwrap_or_default();
             match nori_sync_room::asset_links(&list("NORI_SYNC_APP_LINK_PACKAGES"), &list("NORI_SYNC_APP_LINK_FINGERPRINTS")) {
@@ -60,8 +63,9 @@ fn text(body: &str) -> Result<Response> {
     Ok(response)
 }
 
-fn invite_page() -> Result<Response> {
-    let mut response = Response::from_html(nori_sync_room::INVITE_PAGE)?;
+/// One of the relay's own pages: nothing fetched, nothing kept, no referrer sent on.
+fn page(html: &str) -> Result<Response> {
+    let mut response = Response::from_html(html)?;
     let headers = response.headers_mut();
     headers.set("Cache-Control", "no-cache")?;
     headers.set("Content-Security-Policy", nori_sync_room::INVITE_PAGE_POLICY)?;

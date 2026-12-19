@@ -54,7 +54,8 @@ async fn serve(config: Config) -> std::io::Result<()> {
     let server = Arc::new(Server { config, rooms: events.clone(), counts, open });
     let app = Router::new()
         .route("/", get(|| async { nori_sync_room::ABOUT }))
-        .route("/jam", get(invite_page))
+        .route("/jam", get(|| async { page(nori_sync_room::INVITE_PAGE) }))
+        .route("/share", get(|| async { page(nori_sync_room::SHARE_PAGE) }))
         .route("/.well-known/assetlinks.json", get(asset_links))
         .route("/stats", get(stats))
         .route("/room/{name}", get(room))
@@ -82,8 +83,9 @@ async fn shutdown_signal() {
     let _ = interrupt.await;
 }
 
-async fn invite_page() -> Response {
-    let mut response = nori_sync_room::INVITE_PAGE.into_response();
+/// One of the relay's own pages: nothing fetched, nothing kept, no referrer sent on.
+fn page(html: &'static str) -> Response {
+    let mut response = html.into_response();
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));

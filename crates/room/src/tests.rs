@@ -702,3 +702,30 @@ fn retirement_reaches_every_connection_and_survives_old_writes() {
     rig.send(c, Request::KeptPut { secret, blob: b"old" });
     assert_eq!(rig.shell.store[&Key::Retired], b"sealed");
 }
+
+/// Anyone can write the fragment the two link pages read, so they never write it as HTML, and what they
+/// show stays in the browser: they fetch nothing and send nothing.
+#[test]
+fn the_link_pages_fetch_nothing_and_write_the_fragment_as_text() {
+    for page in [INVITE_PAGE, SHARE_PAGE] {
+        for banned in [
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+            "eval(",
+            "fetch(",
+            "XMLHttpRequest",
+            "sendBeacon",
+            "WebSocket",
+            " src=",
+            "<link",
+            "<img",
+            "@import",
+            "url(",
+        ] {
+            assert!(!page.contains(banned), "a link page uses {banned}");
+        }
+    }
+    assert!(INVITE_PAGE_POLICY.starts_with("default-src 'none'"));
+}
