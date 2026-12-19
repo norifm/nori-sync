@@ -35,7 +35,7 @@ macro_rules! checks {
 }
 
 /// In order: the rooms limit last, since it uses up this address's rooms for a minute.
-const CHECKS: [(&str, CheckFn); 15] = checks![
+const CHECKS: [(&str, CheckFn); 16] = checks![
     pages,
     connect_refusals,
     members_and_messages,
@@ -47,6 +47,7 @@ const CHECKS: [(&str, CheckFn); 15] = checks![
     keep_alive,
     kept_copy,
     meeting_lifetime,
+    meeting_joins,
     jam_leaves_nothing,
     unloaded_room_carries_on,
     kept_copy_expires,
@@ -428,6 +429,18 @@ async fn meeting_lifetime(o: &Options) -> Check {
     a.expect_closed(Refusal::RoomClosed).await?;
     b.expect_closed(Refusal::RoomClosed).await?;
     Client::refused(&o.base, &name, Kind::Meeting, Refusal::RoomClosed).await
+}
+
+async fn meeting_joins(o: &Options) -> Check {
+    let name = room_name();
+    let (mut keeps, _) = Client::join(&o.base, &name, Kind::Meeting).await?;
+    for _ in 1..Limits::default().meeting_joins {
+        let (tries, w) = Client::join(&o.base, &name, Kind::Meeting).await?;
+        keeps.expect(Answer::Joined(w.you)).await?;
+        tries.close().await?;
+        keeps.expect(Answer::Left(w.you)).await?;
+    }
+    Client::refused(&o.base, &name, Kind::Meeting, Refusal::RoomClosed).await.map_err(|e| format!("a join past the limit: {e}"))
 }
 
 async fn jam_leaves_nothing(o: &Options) -> Check {

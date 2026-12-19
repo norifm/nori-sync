@@ -20,6 +20,9 @@ pub struct Limits {
     pub meeting_lifetime_us: i64,
     /// How long a closed meeting room refuses new connections.
     pub meeting_closed_us: i64,
+    /// How many connections a meeting room admits over its life, so a short pairing code's room cannot
+    /// be tried again and again.
+    pub meeting_joins: u32,
     /// How long a kept copy outlives the last connection to its room.
     pub kept_lifetime_us: i64,
     /// How long a retired room's handoff outlives the last connection to it: longer than a copy, as it
@@ -38,6 +41,7 @@ impl Default for Limits {
             rooms_per_minute: 30,
             meeting_lifetime_us: 5 * MINUTE_US,
             meeting_closed_us: 60 * MINUTE_US,
+            meeting_joins: 6,
             kept_lifetime_us: 56 * 24 * 60 * MINUTE_US,
             retired_lifetime_us: 400 * 24 * 60 * MINUTE_US,
         }
@@ -48,7 +52,7 @@ impl Default for Limits {
 type Apply = fn(&mut Limits, u64) -> Option<()>;
 
 /// Each setting's name and how it applies.
-const SETTINGS: [(&str, Apply); 10] = [
+const SETTINGS: [(&str, Apply); 11] = [
     ("NORI_SYNC_MAX_FRAME", |l, v| set(&mut l.max_frame, v).filter(|_| v > 33)),
     ("NORI_SYNC_MAX_KEPT", |l, v| set(&mut l.max_kept, v)),
     ("NORI_SYNC_FRAMES_PER_MINUTE", |l, v| set(&mut l.frames_per_minute, v)),
@@ -57,6 +61,7 @@ const SETTINGS: [(&str, Apply); 10] = [
     ("NORI_SYNC_ROOMS_PER_MINUTE", |l, v| set(&mut l.rooms_per_minute, v)),
     ("NORI_SYNC_MEETING_SECONDS", |l, v| seconds(&mut l.meeting_lifetime_us, v)),
     ("NORI_SYNC_MEETING_CLOSED_SECONDS", |l, v| seconds(&mut l.meeting_closed_us, v)),
+    ("NORI_SYNC_MEETING_JOINS", |l, v| set(&mut l.meeting_joins, v).filter(|_| v >= 2)),
     ("NORI_SYNC_KEPT_SECONDS", |l, v| seconds(&mut l.kept_lifetime_us, v)),
     ("NORI_SYNC_RETIRED_SECONDS", |l, v| seconds(&mut l.retired_lifetime_us, v)),
 ];
@@ -127,6 +132,7 @@ mod tests {
             ("NORI_SYNC_MAX_MEMBERS", "70000"),
             ("NORI_SYNC_MAX_MEMBERS", "1"),
             ("NORI_SYNC_MEETING_SECONDS", "0"),
+            ("NORI_SYNC_MEETING_JOINS", "1"),
             ("NORI_SYNC_FRAMES_PER_MINUTE", "-1"),
         ] {
             let error = Limits::from_vars(|n| (n == name).then(|| value.to_string())).unwrap_err();

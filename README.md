@@ -49,6 +49,7 @@ for the self-hosted program, `[vars]` in `cloudflare/wrangler.toml` for Cloudfla
 | `NORI_SYNC_ROOMS_PER_MINUTE` | 30 | New rooms per network address per minute. Self-hosted only: on Cloudflare, set `limit` under `[[ratelimits]]` in `wrangler.toml` |
 | `NORI_SYNC_MEETING_SECONDS` | 300 | How long a meeting room is open after its first connection |
 | `NORI_SYNC_MEETING_CLOSED_SECONDS` | 3600 | How long a closed meeting room refuses connections |
+| `NORI_SYNC_MEETING_JOINS` | 6 | How many connections a meeting room admits over its life (at least 2) |
 | `NORI_SYNC_KEPT_SECONDS` | 4838400 | How long a kept copy outlives the last connection to its room (8 weeks) |
 | `NORI_SYNC_RETIRED_SECONDS` | 34560000 | How long the handoff of a room a device was unpaired from outlives the last connection to it (400 days) |
 | `NORI_SYNC_APP_LINK_FINGERPRINTS` | | SHA-256 fingerprints of the certificates nori's Android app is signed with, separated by commas. When set, `/.well-known/assetlinks.json` lets the app open `https://<server>/jam` and `https://<server>/share` links directly |

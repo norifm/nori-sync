@@ -113,6 +113,15 @@ impl<'a, P: Platform> Room<'a, P> {
         if opened.is_some_and(|o| now >= o + self.limits.meeting_lifetime_us) {
             return Err(Refusal::RoomClosed);
         }
+        let joins = if kind == Kind::Meeting {
+            self.p.load(Key::Joins).await.map_err(unavailable)?.and_then(|v| Some(u32::from_be_bytes(v.try_into().ok()?))).unwrap_or(0)
+        } else {
+            0
+        };
+        // Used up: a short pairing code's room is not tried again and again.
+        if joins >= self.limits.meeting_joins {
+            return Err(Refusal::RoomClosed);
+        }
         if others.len() >= usize::from(self.limits.members(kind)) {
             return Err(Refusal::RoomFull);
         }
@@ -122,11 +131,15 @@ impl<'a, P: Platform> Room<'a, P> {
         let retired = if seen.is_some() && others.is_empty() { self.p.load(Key::Retired).await.map_err(unavailable)? } else { None };
         let closes_at = match kind {
             Kind::Meeting => {
+                let joins = (joins + 1).to_be_bytes();
                 let opened = match opened {
-                    Some(opened) => opened,
+                    Some(opened) => {
+                        self.p.commit(&[(Key::Joins, &joins)], &[], Alarm::Keep).await.map_err(unavailable)?;
+                        opened
+                    }
                     None => {
                         self.p
-                            .commit(&[(Key::Opened, &now.to_be_bytes())], &[], Alarm::At(now + self.limits.meeting_lifetime_us))
+                            .commit(&[(Key::Opened, &now.to_be_bytes()), (Key::Joins, &joins)], &[], Alarm::At(now + self.limits.meeting_lifetime_us))
                             .await
                             .map_err(unavailable)?;
                         now

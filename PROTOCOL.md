@@ -20,7 +20,7 @@ parameters are ignored.
 
 | Part | Value |
 |---|---|
-| `<name>` | The room's name: exactly 43 characters of base64url without padding (`A-Z a-z 0-9 - _`), which is 32 bytes. The client makes it (random, or a one-way fingerprint of a key). Whoever knows it can join, so it is a secret; the server never logs it |
+| `<name>` | The room's name: exactly 43 characters of base64url without padding (`A-Z a-z 0-9 - _`), which is 32 bytes. The client makes it (random, or a one-way fingerprint of a key). Whoever knows it can join, so it is a secret; the server never logs it. The one exception is the meeting room of a short pairing code, named from the code's four public characters: anyone can guess it, and the clients' key exchange in it, not its name, keeps the pairing safe (see [Kinds of room](#kinds-of-room)) |
 | `v` | The protocol version, `3`. A client supporting both versions can send `v=2&max_v=3`. The server chooses 3 when offered and otherwise echoes the requested version. Existing v2 relays ignore `max_v`. Missing or another value: the server refuses with `version_unsupported` |
 | `kind` | `group`, `meeting` or `jam` (below). Missing or another value: `bad_request` |
 
@@ -39,7 +39,7 @@ the room exists is refused with `wrong_kind`.
 | Kind | For | Members | Lifetime |
 |---|---|---|---|
 | `group` | A person's paired devices | at most 20 | Lives as long as it has members. It may hold one kept copy, which outlives the members (see [The kept copy](#the-kept-copy)) |
-| `meeting` | Pairing a new device | at most 2 | Opens at its first connection and closes 5 minutes later: every connection is closed with `room_closed`. For 1 hour after that, a new connection is refused with `room_closed`; then the name is free again |
+| `meeting` | Pairing a new device | at most 2, and 6 connections over its life | Opens at its first connection and closes 5 minutes later: every connection is closed with `room_closed`. For 1 hour after that, a new connection is refused with `room_closed`; then the name is free again. A connection after its sixth is refused with `room_closed` too, while the members stay |
 | `jam` | A jam's host and guests | at most 20 | Lives while it has members. When the last member leaves, nothing of it is left, so the next connection opens it again |
 
 The numbers are the defaults of the public server; a server may set others and states its own in the
@@ -47,6 +47,11 @@ The numbers are the defaults of the public server; a server may set others and s
 
 A room "exists" for `wrong_kind` while it has members, a group room also while it holds a kept copy, and a
 meeting room until its hour after closing ends.
+
+A client pairing by a short code that a person types meets in a meeting room named from part of that code,
+which only has about a million names. The other part never reaches the server: the two devices run a
+password-authenticated key exchange with it in the room, and each wrong guess costs a code. The limit on
+connections keeps anyone from trying one room again and again; the server needs no other rule for it.
 
 ## Frames
 
@@ -201,6 +206,7 @@ Each admitted connection is told its limits in the `welcome`, all but the kept c
 | Frames per connection per minute | 240 | Over: `refused` `too_fast` with the wait until the minute ends. Twice over: closed with `too_fast` |
 | Bytes per connection per minute | 4 MiB | As for frames |
 | Members per room | 20 (2 in a meeting room) | Closed with `room_full` at connect |
+| Connections a meeting room admits over its life | 6 | Closed with `room_closed` at connect |
 | New rooms per network address per minute | 30 | Closed with `too_many_rooms` at connect. On Cloudflare each of its locations counts apart, so the limit is approximate |
 | The server's daily budget (Cloudflare's free plan) | | Closed with `daily_limit` at connect; resets at 00:00 UTC |
 
@@ -221,7 +227,7 @@ still talk directly) and try again later.
 | 4001 | `version_unsupported` | close | The server does not speak this `v`. The client or the server needs an update |
 | 4002 | `wrong_kind` | close | The room exists as another kind |
 | 4003 | `room_full` | close | The room has its maximum of members |
-| 4004 | `room_closed` | close | A meeting room past its 5 minutes. Make a new pairing code |
+| 4004 | `room_closed` | close | A meeting room past its 5 minutes, or past its connections. Make a new pairing code |
 | 4005 | `too_many_rooms` | close | Too many rooms opened from this network address. Retry after a minute |
 | 4006 | `daily_limit` | close | The server has used its daily budget. Retry after 00:00 UTC |
 | 4007 | `unavailable` | close, or `refused` for a kept-copy request | The room or its store could not be reached. Retry after a backoff |

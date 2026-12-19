@@ -17,10 +17,12 @@ pub enum Key {
     Off,
     /// A sealed handoff to a new group. The old room can no longer be used.
     Retired,
+    /// The connections a meeting room admitted, u32, big-endian.
+    Joins,
 }
 
 impl Key {
-    pub const ALL: [Key; 6] = [Key::Kept, Key::Secret, Key::Seen, Key::Opened, Key::Off, Key::Retired];
+    pub const ALL: [Key; 7] = [Key::Kept, Key::Secret, Key::Seen, Key::Opened, Key::Off, Key::Retired, Key::Joins];
     /// What a group room's kept copy leaves in the store.
     pub const COPY: [Key; 5] = [Key::Kept, Key::Secret, Key::Seen, Key::Off, Key::Retired];
 
@@ -32,6 +34,7 @@ impl Key {
             Key::Opened => "opened",
             Key::Off => "off",
             Key::Retired => "retired",
+            Key::Joins => "joins",
         }
     }
 }

@@ -359,6 +359,21 @@ fn a_meeting_room_closes_after_its_lifetime_and_stays_closed_an_hour() {
 }
 
 #[test]
+fn a_meeting_room_admits_its_joins_only_so_often() {
+    let mut rig = Rig::new();
+    let (keeps, _) = rig.member(Kind::Meeting);
+    for _ in 1..rig.limits.meeting_joins {
+        let (tries, _) = rig.member(Kind::Meeting);
+        rig.leave(tries);
+    }
+    assert_eq!(rig.refused(Kind::Meeting), Refusal::RoomClosed, "used up, though one seat is free");
+    assert!(!rig.shell.closed.contains_key(&keeps), "who is in stays");
+    rig.wait(5 * MINUTE + 60 * MINUTE);
+    assert!(rig.shell.store.is_empty(), "the count goes with the room");
+    rig.member(Kind::Meeting);
+}
+
+#[test]
 fn a_late_alarm_closes_the_meeting_before_reusing_its_name() {
     let mut rig = Rig::new();
     let (a, _) = rig.member(Kind::Meeting);

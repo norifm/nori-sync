@@ -40,6 +40,7 @@ invocation_logs = false
 # NORI_SYNC_MAX_MEMBERS = "20"
 # NORI_SYNC_MEETING_SECONDS = "300"
 # NORI_SYNC_MEETING_CLOSED_SECONDS = "3600"
+# NORI_SYNC_MEETING_JOINS = "6"
 # NORI_SYNC_KEPT_SECONDS = "4838400"
 # SHA-256 fingerprints of the certificates nori's Android app is signed with, for app links: nori's
 # release key, which also signs the nightly and the F-Droid build (F-Droid ships the release's own APK).

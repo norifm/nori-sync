@@ -66,7 +66,8 @@ impl Stored {
         stored.alarm?;
         let values = &stored.values;
         let valid = if let Some(opened) = values.get(&Key::Opened) {
-            values.len() == 1 && opened.len() == 8
+            let joins = values.get(&Key::Joins);
+            values.len() == 1 + usize::from(joins.is_some()) && opened.len() == 8 && joins.is_none_or(|j| j.len() == 4)
         } else {
             values.len() == 3
                 && values.get(&Key::Seen)?.len() == 8
@@ -166,5 +167,15 @@ mod tests {
             assert_eq!(Stored::decode(&bytes[..end]), None);
         }
         assert_eq!(Stored::decode(b"NSR1\x09\0\0\0\0"), None);
+    }
+
+    #[test]
+    fn a_meeting_room_reads_back_with_or_without_its_joins() {
+        for values in [HashMap::from([(Key::Opened, vec![0; 8])]), HashMap::from([(Key::Opened, vec![0; 8]), (Key::Joins, vec![0, 0, 0, 3])])] {
+            let stored = Stored { values, alarm: Some(5) };
+            assert_eq!(Stored::decode(&stored.encode()), Some(stored));
+        }
+        let joins_alone = Stored { values: HashMap::from([(Key::Joins, vec![0, 0, 0, 3])]), alarm: Some(5) };
+        assert_eq!(Stored::decode(&joins_alone.encode()), None);
     }
 }
