@@ -24,7 +24,7 @@ pub const INVITE_PAGE: &str = include_str!("invite.html");
 pub const SHARE_PAGE: &str = include_str!("share.html");
 
 /// What `GET /` answers.
-pub const ABOUT: &str = "nori-sync v2 v3\n";
+pub const ABOUT: &str = "nori-sync v3\n";
 
 /// The text frame a browser sends to keep its connection up, and the answer. A shell answers it without
 /// waking the room.
@@ -141,7 +141,6 @@ impl Refusal {
 /// A connect request that names a room: `/room/<name>?v=3&kind=<kind>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connect<'a> {
-    pub version: u8,
     pub name: &'a str,
     pub kind: Kind,
 }
@@ -152,11 +151,9 @@ pub fn parse_connect<'a>(path: &'a str, query: Option<&str>) -> Option<Result<Co
     let name = path.strip_prefix("/room/")?;
     let param = |key: &str| query.unwrap_or_default().split('&').filter_map(|kv| kv.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| v);
     let version = param("v").and_then(|v| v.parse::<u8>().ok());
-    Some(if let Some(version @ (2 | VERSION)) = version {
-        // Old relays ignore max_v and reply with a v2 welcome.
-        let version = if param("max_v").and_then(|v| v.parse::<u8>().ok()).is_some_and(|v| v >= VERSION) { VERSION } else { version };
+    Some(if version == Some(VERSION) {
         match (valid_name(name), param("kind").and_then(Kind::from_query)) {
-            (true, Some(kind)) => Ok(Connect { name, kind, version }),
+            (true, Some(kind)) => Ok(Connect { name, kind }),
             _ => Err(Refusal::BadRequest),
         }
     } else {

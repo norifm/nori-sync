@@ -85,18 +85,13 @@ impl<'a, P: Platform> Room<'a, P> {
     /// A connection the shell accepted for this room, from `address`, asking for a `kind` of room: it
     /// becomes a member, or is closed with the reason.
     pub async fn join(&mut self, conn: P::Conn, kind: Kind, address: &str) {
-        self.join_version(conn, kind, address, VERSION).await;
-    }
-
-    /// Older clients can still use live rooms during a rolling upgrade.
-    pub async fn join_version(&mut self, conn: P::Conn, kind: Kind, address: &str, version: u8) {
-        if let Err(refusal) = self.admit(conn, kind, address, version).await {
+        if let Err(refusal) = self.admit(conn, kind, address).await {
             self.p.count(Count::Refused(refusal));
             self.p.close(conn, refusal);
         }
     }
 
-    async fn admit(&mut self, conn: P::Conn, kind: Kind, address: &str, version: u8) -> Result<(), Refusal> {
+    async fn admit(&mut self, conn: P::Conn, kind: Kind, address: &str) -> Result<(), Refusal> {
         let others = self.members();
         let now = self.p.now_us();
         let unavailable = |_: Unavailable| Refusal::Unavailable;
@@ -164,7 +159,7 @@ impl<'a, P: Platform> Room<'a, P> {
         let me = Member::new(number, highest, kind, now);
         self.p.set_member(conn, &me);
         let welcome = Welcome {
-            version,
+            version: VERSION,
             kind,
             you: number,
             max_frame: self.limits.max_frame,

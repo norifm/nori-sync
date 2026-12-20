@@ -21,7 +21,7 @@ parameters are ignored.
 | Part | Value |
 |---|---|
 | `<name>` | The room's name: exactly 43 characters of base64url without padding (`A-Z a-z 0-9 - _`), which is 32 bytes. The client makes it (random, or a one-way fingerprint of a key). Whoever knows it can join, so it is a secret; the server never logs it. The one exception is the meeting room of a short pairing code, named from the code's four public characters: anyone can guess it, and the clients' key exchange in it, not its name, keeps the pairing safe (see [Kinds of room](#kinds-of-room)) |
-| `v` | The protocol version, `3`. A client supporting both versions can send `v=2&max_v=3`. The server chooses 3 when offered and otherwise echoes the requested version. Existing v2 relays ignore `max_v`. Missing or another value: the server refuses with `version_unsupported` |
+| `v` | Use `3`. The server refuses a missing or unsupported version with `version_unsupported` |
 | `kind` | `group`, `meeting` or `jam` (below). Missing or another value: `bad_request` |
 
 The server always completes the WebSocket handshake, also to refuse: it then closes at once with a
@@ -84,7 +84,7 @@ that does not parse (an unknown tag, a body too short), the server closes the co
 
 | Tag | Name | Body after the tag |
 |---|---|---|
-| `0x80` | `welcome` | `u8 version` (2), `u8 kind` (1 group, 2 meeting, 3 jam), `u16 you`, `u32 max_frame`, `u32 messages_per_minute`, `u32 bytes_per_minute`, `u16 max_members`, `i64 closes_at` (a meeting room: when it closes; other rooms: 0), `u16 count`, then `count` × `u16 member`: the others in the room now |
+| `0x80` | `welcome` | `u8 version` (3), `u8 kind` (1 group, 2 meeting, 3 jam), `u16 you`, `u32 max_frame`, `u32 messages_per_minute`, `u32 bytes_per_minute`, `u16 max_members`, `i64 closes_at` (a meeting room: when it closes; other rooms: 0), `u16 count`, then `count` × `u16 member`: the others in the room now |
 | `0x81` | `joined` | `u16 member` |
 | `0x82` | `left` | `u16 member` |
 | `0x83` | `message` | `u16 from`, `u8 to` (0 everyone, 1 you alone), `payload` exactly as sent |
@@ -106,7 +106,7 @@ The relay atomically replaces the old copy or opt-out with the handoff and sends
 `kept` state 3 to every member, including the sender, instead of `done`. These connections
 can no longer send or change the room. Future connections receive the same handoff immediately
 after `welcome` and cannot participate. The handoff has the kept copy's inactivity lifetime.
-A v2 client must upgrade to follow a handoff. No new room address or group key is sent in cleartext.
+The new room address and group key stay encrypted.
 
 ### Members
 
@@ -315,7 +315,7 @@ otherwise opens `u` in the browser or says the item is not in the library.
 
 | Path | What |
 |---|---|
-| `GET /` | A one-line text that this is a nori sync server, and the protocol versions it speaks: `nori-sync v2 v3` |
+| `GET /` | One line identifying the server and protocol version, `nori-sync v3` |
 | `GET /jam` | The invite page |
 | `GET /share` | The share page |
 | `GET /.well-known/assetlinks.json` | Android app links, when configured; 404 otherwise |

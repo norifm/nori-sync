@@ -650,16 +650,18 @@ fn connect_requests_are_read_or_refused() {
     let path = format!("/room/{name}");
     let plus = format!("/room/{}", "+".repeat(43));
     let path = path.as_str();
-    assert_eq!(parse_connect(path, Some("kind=meeting&v=2")), Some(Ok(Connect { name: &name, kind: Kind::Meeting, version: 2 })));
-    assert_eq!(parse_connect(path, Some("kind=group&v=2&max_v=3")), Some(Ok(Connect { name: &name, kind: Kind::Group, version: 3 })));
+    assert_eq!(parse_connect(path, Some("kind=meeting&v=3")), Some(Ok(Connect { name: &name, kind: Kind::Meeting })));
+    assert_eq!(parse_connect(path, Some("kind=group&v=3")), Some(Ok(Connect { name: &name, kind: Kind::Group })));
     for (path, query, refusal) in [
+        (path, Some("v=2&kind=group"), Refusal::VersionUnsupported),
+        (path, Some("v=2&max_v=3&kind=group"), Refusal::VersionUnsupported),
         (path, Some("v=4&kind=jam"), Refusal::VersionUnsupported),
         (path, Some("kind=jam"), Refusal::VersionUnsupported),
         (path, None, Refusal::VersionUnsupported),
-        (path, Some("v=2&kind=party"), Refusal::BadRequest),
-        (path, Some("v=2"), Refusal::BadRequest),
-        ("/room/short", Some("v=2&kind=jam"), Refusal::BadRequest),
-        (&plus, Some("v=2&kind=jam"), Refusal::BadRequest),
+        (path, Some("v=3&kind=party"), Refusal::BadRequest),
+        (path, Some("v=3"), Refusal::BadRequest),
+        ("/room/short", Some("v=3&kind=jam"), Refusal::BadRequest),
+        (&plus, Some("v=3&kind=jam"), Refusal::BadRequest),
     ] {
         assert_eq!(parse_connect(path, query), Some(Err(refusal)), "{path} {query:?}");
     }
