@@ -144,15 +144,17 @@ async fn pages(o: &Options) -> Check {
 async fn connect_refusals(o: &Options) -> Check {
     let name = room_name();
     for (query, refusal) in [
+        ("v=2&kind=group", Refusal::VersionUnsupported),
+        ("v=2&max_v=3&kind=group", Refusal::VersionUnsupported),
         ("v=4&kind=group", Refusal::VersionUnsupported),
         ("kind=group", Refusal::VersionUnsupported),
-        ("v=2&kind=party", Refusal::BadRequest),
-        ("v=2", Refusal::BadRequest),
+        ("v=3&kind=party", Refusal::BadRequest),
+        ("v=3", Refusal::BadRequest),
     ] {
         let mut client = Client::connect_query(&o.base, &name, query).await?;
         client.expect_closed(refusal).await.map_err(|e| format!("{query}: {e}"))?;
     }
-    let mut client = Client::connect_query(&o.base, "too-short", "v=2&kind=jam").await?;
+    let mut client = Client::connect_query(&o.base, "too-short", "v=3&kind=jam").await?;
     client.expect_closed(Refusal::BadRequest).await.map_err(|e| format!("a short name: {e}"))
 }
 

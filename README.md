@@ -97,6 +97,13 @@ A full queue closes the connection. A socket write times out after 15 seconds.
 
 ## Deploy to Cloudflare
 
+Changes to nori's public relay go through a pull request to `main`. The required `check` job
+tests both implementations locally in CI. After merge, [Check and deploy](.github/workflows/deploy.yml)
+checks the merged revision and deploys it to [sync.norifm.com](https://sync.norifm.com/).
+Verify the production job for that commit and check the protocol version returned by `GET /`.
+
+### Deploy your own Worker
+
 You need a Cloudflare account, Rust with the `wasm32-unknown-unknown` target
 (`rustup target add wasm32-unknown-unknown`) and Node.js.
 
