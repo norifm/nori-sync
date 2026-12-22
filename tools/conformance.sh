@@ -31,6 +31,8 @@ export NORI_SYNC_MEETING_SECONDS=4
 export NORI_SYNC_MEETING_CLOSED_SECONDS=4
 export NORI_SYNC_KEPT_SECONDS=3
 export NORI_SYNC_ROOMS_PER_MINUTE=100
+# The self-hosted program only: Cloudflare closes silent connections itself, `wrangler dev` does not.
+export NORI_SYNC_QUIET_SECONDS=6
 export NORI_SYNC_MAX_MEMBERS=5
 export NORI_SYNC_DEBUG_EVENTS=1
 
@@ -38,10 +40,12 @@ cargo build -j4 --release -p nori-sync-conformance -p nori-sync-server
 suite=(target/release/nori-sync-conformance "ws://127.0.0.1:$port" --events-log "$log" --kept-seconds "$NORI_SYNC_KEPT_SECONDS")
 case "$shell" in
   self)
+    suite+=(--quiet-seconds "$NORI_SYNC_QUIET_SECONDS")
     NORI_SYNC_BIND=127.0.0.1 NORI_SYNC_PORT=$port NORI_SYNC_DATA="$work/data" target/release/nori-sync-server >"$log" 2>&1 &
     server=$!
     ;;
   docker)
+    suite+=(--quiet-seconds "$NORI_SYNC_QUIET_SECONDS")
     docker build -q -t nori-sync-conformance . >/dev/null
     container=nori-sync-conformance-$port
     docker run -d --name "$container" -p "127.0.0.1:$port:8080" $(env | grep -o '^NORI_SYNC_[A-Z_]*' | sed 's/^/-e /') nori-sync-conformance >/dev/null

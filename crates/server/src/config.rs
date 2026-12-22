@@ -2,6 +2,7 @@
 
 use std::net::IpAddr;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use nori_sync_room::Limits;
 
@@ -18,6 +19,8 @@ pub struct Config {
     /// Writes a line for each event a room handles, for the conformance suite.
     pub debug_events: bool,
     pub limits: Limits,
+    /// How long a jam's member may be silent before the server asks whether it is still there.
+    pub quiet: Duration,
     /// Frames larger than this end the connection before a room sees them.
     pub max_websocket_message: usize,
 }
@@ -27,6 +30,7 @@ impl Config {
         let parse = |name: &str, default: &str| var(name).unwrap_or_else(|| default.to_string());
         let switch = |name: &str| matches!(var(name).as_deref(), Some("1" | "true" | "yes"));
         let limits = Limits::from_vars(&var)?;
+        let quiet = parse("NORI_SYNC_QUIET_SECONDS", "100").trim().parse().ok().filter(|s| (1..=86_400).contains(s));
         Ok(Config {
             bind: parse("NORI_SYNC_BIND", "0.0.0.0").parse().map_err(|_| "NORI_SYNC_BIND is not an IP address")?,
             port: parse("NORI_SYNC_PORT", "8080").parse().map_err(|_| "NORI_SYNC_PORT is not a port")?,
@@ -35,6 +39,7 @@ impl Config {
             app_link_fingerprints: nori_sync_room::setting_list(&parse("NORI_SYNC_APP_LINK_FINGERPRINTS", "")),
             app_link_packages: nori_sync_room::setting_list(&parse("NORI_SYNC_APP_LINK_PACKAGES", "")),
             debug_events: switch("NORI_SYNC_DEBUG_EVENTS"),
+            quiet: Duration::from_secs(quiet.ok_or("NORI_SYNC_QUIET_SECONDS is not a number of seconds from 1 to 86400")?),
             max_websocket_message: limits.largest_frame().max(1 << 20),
             limits,
         })

@@ -3,7 +3,7 @@
 //! starts either with the short limits the checks expect.
 //!
 //! ```text
-//! nori-sync-conformance <ws://host:port> [--events-log FILE] [--expect-unload] [--public-invites] [--kept-seconds N] [--only NAME,...]
+//! nori-sync-conformance <ws://host:port> [--events-log FILE] [--expect-unload] [--public-invites] [--kept-seconds N] [--quiet-seconds N] [--only NAME,...]
 //! ```
 //!
 //! `--events-log` is the server's output with debug events on: a `room event` line each time a room's
@@ -26,6 +26,7 @@ struct Options {
     expect_unload: bool,
     public_invites: bool,
     kept_seconds: Option<u64>,
+    quiet_seconds: Option<u64>,
 }
 
 type CheckFn = for<'a> fn(&'a Options) -> Pin<Box<dyn Future<Output = Check> + 'a>>;
@@ -35,7 +36,7 @@ macro_rules! checks {
 }
 
 /// In order: the rooms limit last, since it uses up this address's rooms for a minute.
-const CHECKS: [(&str, CheckFn); 16] = checks![
+const CHECKS: [(&str, CheckFn); 17] = checks![
     pages,
     connect_refusals,
     members_and_messages,
@@ -45,6 +46,7 @@ const CHECKS: [(&str, CheckFn); 16] = checks![
     kinds_and_sizes,
     frame_limits,
     keep_alive,
+    silent_members,
     kept_copy,
     meeting_lifetime,
     meeting_joins,
@@ -56,7 +58,7 @@ const CHECKS: [(&str, CheckFn); 16] = checks![
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let mut options = Options { base: String::new(), events_log: None, expect_unload: false, public_invites: false, kept_seconds: None };
+    let mut options = Options { base: String::new(), events_log: None, expect_unload: false, public_invites: false, kept_seconds: None, quiet_seconds: None };
     let mut only: Option<Vec<String>> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -64,6 +66,7 @@ fn main() {
             "--expect-unload" => options.expect_unload = true,
             "--public-invites" => options.public_invites = true,
             "--kept-seconds" => options.kept_seconds = args.next().and_then(|s| s.parse().ok()),
+            "--quiet-seconds" => options.quiet_seconds = args.next().and_then(|s| s.parse().ok()),
             "--only" => only = args.next().map(|s| s.split(',').map(str::to_string).collect()),
             base if !base.starts_with("--") => options.base = base.trim_end_matches('/').to_string(),
             other => {
@@ -74,7 +77,7 @@ fn main() {
     }
     if options.base.is_empty() {
         eprintln!(
-            "usage: nori-sync-conformance <ws://host:port> [--events-log FILE] [--expect-unload] [--public-invites] [--kept-seconds N] [--only NAME,...]"
+            "usage: nori-sync-conformance <ws://host:port> [--events-log FILE] [--expect-unload] [--public-invites] [--kept-seconds N] [--quiet-seconds N] [--only NAME,...]"
         );
         std::process::exit(2);
     }
@@ -336,6 +339,23 @@ async fn keep_alive(o: &Options) -> Check {
     a.nothing_else().await?;
     a.send_raw(Message::text("hello")).await?;
     a.expect_closed(Refusal::BadRequest).await.map_err(|e| format!("other text: {e}"))
+}
+
+/// A member whose computer sleeps answers nothing while its connection looks open. The others must hear
+/// that it left. One that only listens answers the server's ping and stays.
+async fn silent_members(o: &Options) -> Check {
+    let Some(quiet) = o.quiet_seconds.map(Duration::from_secs) else { return Ok(()) };
+    let name = room_name();
+    let (mut listening, _) = Client::join(&o.base, &name, Kind::Jam).await?;
+    // Never read again, so nothing answers for it, as on a frozen device.
+    let (_asleep, gone) = Client::join(&o.base, &name, Kind::Jam).await?;
+    listening.expect(Answer::Joined(gone.you)).await?;
+    let started = std::time::Instant::now();
+    listening.expect_within(Answer::Left(gone.you), quiet * 2 + client::PROMPT).await?;
+    ensure(started.elapsed() >= quiet, || format!("a silent member was dropped after {:?}", started.elapsed()))?;
+    listening.listen(quiet * 2 + Duration::from_secs(1)).await?;
+    listening.send(Request::SendAll(b"still here")).await?;
+    listening.nothing_else().await
 }
 
 async fn kept_copy(o: &Options) -> Check {

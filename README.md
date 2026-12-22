@@ -84,6 +84,7 @@ The program's own settings, besides the limits:
 | `NORI_SYNC_PORT` | `8080` | The port |
 | `NORI_SYNC_DATA` | `data` (`/data` in Docker) | The folder for stored rooms |
 | `NORI_SYNC_TRUST_PROXY` | off | `1`: the client's address is the last `X-Forwarded-For` entry |
+| `NORI_SYNC_QUIET_SECONDS` | `100` | How long a jam's member may be silent before the server pings it. No answer within 15 seconds ends its connection. Group and meeting rooms wait three times as long |
 | `NORI_SYNC_DEBUG_EVENTS` | off | `1`: one `room event` line for each event a room handles. For the conformance suite |
 
 Without Docker: `cargo run --release -p nori-sync-server`.
@@ -187,9 +188,9 @@ tools/conformance.sh cloudflare     # against the Worker in `wrangler dev`, loca
 
 The conformance suite (`crates/conformance`) speaks the protocol over real WebSockets and runs
 unchanged against each shell, started with short limits. It checks connecting and refusals, members and
-messages, member numbers, time, kinds and full rooms, frame and rate limits, keep-alive, the kept copy
-and its expiry, a meeting room's end, a jam room leaving nothing, a room unloaded while idle carrying on
-(and that pings alone do not wake it), and the new-rooms limit.
+messages, member numbers, time, kinds and full rooms, frame and rate limits, keep-alive, silent members
+(self-hosted only), the kept copy and its expiry, a meeting room's end, a jam room leaving nothing, a
+room unloaded while idle carrying on (and that pings alone do not wake it), and the new-rooms limit.
 
 To check concurrent reconnects alone, run `tools/conformance.sh cloudflare --only simultaneous_joins`
 or replace `cloudflare` with `self`. It opens 24 rooms with five devices each and checks who joined,

@@ -89,8 +89,14 @@ impl Client {
     }
 
     pub async fn next(&mut self) -> Result<Got, String> {
+        self.next_within(PROMPT).await
+    }
+
+    /// Reading answers the server's pings on the way, as every client does.
+    async fn next_within(&mut self, wait: Duration) -> Result<Got, String> {
+        let until = tokio::time::Instant::now() + wait;
         loop {
-            let message = match tokio::time::timeout(PROMPT, self.ws.next()).await {
+            let message = match tokio::time::timeout_at(until, self.ws.next()).await {
                 Err(_) => return Err("nothing came".into()),
                 Ok(None) => return Ok(Got::Closed(None)),
                 Ok(Some(Err(e))) => return Err(format!("read failed: {e}")),
@@ -108,7 +114,11 @@ impl Client {
 
     /// The next frame, which must be `expected`.
     pub async fn expect(&mut self, expected: Answer<'_>) -> Check {
-        let got = self.next().await?;
+        self.expect_within(expected, PROMPT).await
+    }
+
+    pub async fn expect_within(&mut self, expected: Answer<'_>, wait: Duration) -> Check {
+        let got = self.next_within(wait).await?;
         match &got {
             Got::Frame(f) if *f == expected.encode() => Ok(()),
             Got::Frame(f) => Err(format!("expected {expected:?}, got {:?}", Answer::parse(f))),
@@ -130,6 +140,14 @@ impl Client {
             Got::Frame(f) if matches!(Answer::parse(&f), Some(Answer::Time { t1: 7, .. })) => Ok(()),
             Got::Frame(f) => Err(format!("unexpected {:?}", Answer::parse(&f))),
             other => Err(format!("unexpected {other:?}")),
+        }
+    }
+
+    /// Reads for `time` without sending anything. The connection must stay open and bring nothing.
+    pub async fn listen(&mut self, time: Duration) -> Check {
+        match tokio::time::timeout(time, self.next_within(time * 2)).await {
+            Err(_) => Ok(()),
+            Ok(got) => Err(format!("a listening member got {got:?}")),
         }
     }
 
