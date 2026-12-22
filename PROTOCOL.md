@@ -188,10 +188,14 @@ member event: a room that only gets pings stays asleep.
 
 Never send anything else on a timer. Cloudflare bills every incoming message.
 
-A computer that sleeps or loses its network leaves without a close. Cloudflare closes a connection that
-stays silent. The self-hosted server sends a WebSocket ping after 100 s of silence in a jam room and
-after 5 minutes in other rooms, and ends the connection if nothing comes back within 15 s. The others
-then get `left`. A client must answer pings, as WebSocket libraries do by themselves.
+A computer that sleeps or loses its network leaves without a close. The self-hosted server sends a
+WebSocket ping after 100 s of silence in a jam room and after 5 minutes in other rooms, and ends the
+connection if nothing comes back within 15 s. The others then get `left`. A client must answer pings, as
+WebSocket libraries do by themselves.
+
+The Worker does not ping, and Cloudflare need not notice either: a client whose process was frozen was
+still a member of its jam room on sync.norifm.com 25 minutes later. So a member in the room may not be
+there to answer. A client that waits for one decides by itself how long.
 
 ### Reconnecting
 
