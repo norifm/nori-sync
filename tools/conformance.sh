@@ -31,7 +31,7 @@ export NORI_SYNC_MEETING_SECONDS=4
 export NORI_SYNC_MEETING_CLOSED_SECONDS=4
 export NORI_SYNC_KEPT_SECONDS=3
 export NORI_SYNC_ROOMS_PER_MINUTE=100
-# The self-hosted program only: Cloudflare closes silent connections itself, `wrangler dev` does not.
+# The self-hosted program only: the Worker does not ping silent members.
 export NORI_SYNC_QUIET_SECONDS=6
 export NORI_SYNC_MAX_MEMBERS=5
 export NORI_SYNC_DEBUG_EVENTS=1
