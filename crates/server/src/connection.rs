@@ -8,12 +8,27 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures_util::SinkExt;
 use nori_sync_room::{Kind, PING, PONG, Refusal};
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 
+use crate::config::Config;
 use crate::rooms::{Counts, Event, Out, QUEUE};
 use crate::store::RoomKey;
 
 /// How long a closing connection waits for the other side's close frame.
 const CLOSING: Duration = Duration::from_secs(5);
+
+/// How long a quiet member has to answer the server's own ping.
+const ANSWER: Duration = Duration::from_secs(15);
+
+/// How long a member may be silent before the server asks whether it is still there. TCP says nothing of
+/// a computer that sleeps or loses its network. Jam guests wait for a host that went and must hear of
+/// it. A paired phone sends nothing while it waits in a pocket, so a group asks it less often.
+fn quiet_for(kind: Kind, quiet: Duration) -> Duration {
+    match kind {
+        Kind::Jam => quiet,
+        Kind::Group | Kind::Meeting => quiet * 3,
+    }
+}
 
 /// A peer that stops reading must eventually leave the room even if TCP stays open.
 async fn send(socket: &mut WebSocket, message: Message) -> bool {
@@ -26,7 +41,7 @@ pub async fn run(
     address: String,
     rooms: mpsc::Sender<Event>,
     counts: Arc<Counts>,
-    debug_events: bool,
+    config: &Config,
 ) {
     let (room, kind) = match connect {
         Ok(connect) => connect,
@@ -40,12 +55,21 @@ pub async fn run(
     if rooms.send(Event::Open { room, conn, kind, address, out }).await.is_err() {
         return;
     }
+    let quiet = quiet_for(kind, config.quiet);
+    let answer = ANSWER.min(quiet);
+    let mut heard = Instant::now();
+    let mut asked = false;
     loop {
+        let due = heard + if asked { quiet + answer } else { quiet };
         tokio::select! {
-            incoming = socket.recv() => match incoming {
+            incoming = async {
+                let incoming = socket.recv().await;
+                (heard, asked) = (Instant::now(), false);
+                incoming
+            } => match incoming {
                 Some(Ok(Message::Binary(data))) => _ = rooms.send(Event::Frame { room, conn, data }).await,
                 Some(Ok(Message::Text(text))) if text.as_str() == PING => {
-                    if debug_events {
+                    if config.debug_events {
                         eprintln!("ping answered");
                     }
                     if !send(&mut socket, Message::text(PONG)).await {
@@ -77,6 +101,13 @@ pub async fn run(
                     break;
                 }
             },
+            // Anything that comes in answers. A live member's client answers a ping by itself.
+            () = tokio::time::sleep_until(due) => {
+                if asked || !send(&mut socket, Message::Ping(Default::default())).await {
+                    break;
+                }
+                asked = true;
+            }
         }
     }
     let _ = rooms.send(Event::Closed { room, conn }).await;

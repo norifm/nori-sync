@@ -122,7 +122,7 @@ async fn room(
     let max = server.config.max_websocket_message;
     let open = server.open.clone();
     upgrade.max_message_size(max).max_frame_size(max).on_upgrade(move |socket| async move {
-        connection::run(socket, connect, address, server.rooms.clone(), server.counts.clone(), server.config.debug_events).await;
+        connection::run(socket, connect, address, server.rooms.clone(), server.counts.clone(), &server.config).await;
         drop(open);
     })
 }

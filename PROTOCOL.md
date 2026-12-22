@@ -188,6 +188,11 @@ member event: a room that only gets pings stays asleep.
 
 Never send anything else on a timer. Cloudflare bills every incoming message.
 
+A computer that sleeps or loses its network leaves without a close. Cloudflare closes a connection that
+stays silent. The self-hosted server sends a WebSocket ping after 100 s of silence in a jam room and
+after 5 minutes in other rooms, and ends the connection if nothing comes back within 15 s. The others
+then get `left`. A client must answer pings, as WebSocket libraries do by themselves.
+
 ### Reconnecting
 
 Cloudflare closes WebSockets when it updates its runtime (close code 1001, or 1006 without a close
