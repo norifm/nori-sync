@@ -37,7 +37,9 @@ jobs:
       - run: cd cloudflare && cargo clippy --target wasm32-unknown-unknown -- -D warnings
       - run: cargo test --workspace
       - run: tools/conformance.sh self
+      - run: tools/conformance.sh self --auth
       - run: tools/conformance.sh cloudflare
+      - run: tools/conformance.sh cloudflare --auth
 
   deploy:
     needs: check

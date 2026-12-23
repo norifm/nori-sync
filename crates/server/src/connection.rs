@@ -37,13 +37,13 @@ async fn send(socket: &mut WebSocket, message: Message) -> bool {
 
 pub async fn run(
     mut socket: WebSocket,
-    connect: Result<(RoomKey, Kind), Refusal>,
+    connect: Result<(RoomKey, Kind, bool), Refusal>,
     address: String,
     rooms: mpsc::Sender<Event>,
     counts: Arc<Counts>,
     config: &Config,
 ) {
-    let (room, kind) = match connect {
+    let (room, kind, ours) = match connect {
         Ok(connect) => connect,
         Err(refusal) => {
             counts.add(nori_sync_room::Count::Refused(refusal));
@@ -52,7 +52,7 @@ pub async fn run(
     };
     let conn = counts.new_connection();
     let (out, mut queue) = mpsc::channel(QUEUE);
-    if rooms.send(Event::Open { room, conn, kind, address, out }).await.is_err() {
+    if rooms.send(Event::Open { room, conn, kind, address, ours, out }).await.is_err() {
         return;
     }
     let quiet = quiet_for(kind, config.quiet);

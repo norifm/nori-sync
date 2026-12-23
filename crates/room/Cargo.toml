@@ -9,6 +9,7 @@ description = "The nori sync server's rooms: members, delivery, kinds, lifetimes
 [dependencies]
 serde.workspace = true
 sha2.workspace = true
+hkdf.workspace = true
 
 [lints]
 workspace = true

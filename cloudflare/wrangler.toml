@@ -42,6 +42,8 @@ invocation_logs = false
 # NORI_SYNC_MEETING_CLOSED_SECONDS = "3600"
 # NORI_SYNC_MEETING_JOINS = "6"
 # NORI_SYNC_KEPT_SECONDS = "4838400"
+# Only your own devices: `cargo run -p nori-sync-server -- auth-key` prints this and the key to type into nori.
+# NORI_SYNC_AUTH_HASH = "467835d6..."
 # SHA-256 fingerprints of the certificates nori's Android app is signed with, for app links: nori's
 # release key, which also signs the nightly and the F-Droid build (F-Droid ships the release's own APK).
 NORI_SYNC_APP_LINK_FINGERPRINTS = "2A:2F:52:E4:36:01:09:05:62:B2:20:B3:72:B4:DD:99:7D:CA:0C:A4:FA:01:C1:E6:8B:66:56:19:34:8E:11:CA"

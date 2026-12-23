@@ -11,6 +11,9 @@ services:
       - nori-sync-data:/data
     environment:
       NORI_SYNC_TRUST_PROXY: "0"
+      # Only your own devices: `docker compose run --rm nori-sync auth-key` prints this and the key to type
+      # into nori.
+      # NORI_SYNC_AUTH_HASH: "467835d6..."
       # The limits; unset ones keep their defaults (README.md).
       # NORI_SYNC_MAX_MEMBERS: "20"
       # NORI_SYNC_KEPT_SECONDS: "4838400"

@@ -37,7 +37,7 @@ pub enum Out {
 }
 
 pub enum Event {
-    Open { room: RoomKey, conn: u64, kind: Kind, address: String, out: mpsc::Sender<Out> },
+    Open { room: RoomKey, conn: u64, kind: Kind, address: String, ours: bool, out: mpsc::Sender<Out> },
     Frame { room: RoomKey, conn: u64, data: Bytes },
     Text { room: RoomKey, conn: u64 },
     Closed { room: RoomKey, conn: u64 },
@@ -285,7 +285,7 @@ impl Rooms {
         let before = state.stored.alarm;
         let mut here = Here { room: &room, state, folder: &self.folder, openers: &mut self.openers, counts: &self.counts, limits: &self.limits };
         match event {
-            Event::Open { conn, kind, address, out, .. } => {
+            Event::Open { conn, kind, address, ours, out, .. } => {
                 self.counts.connections.fetch_add(1, Relaxed);
                 if self.folder.unavailable(&room) {
                     self.counts.add(Count::Refused(Refusal::Unavailable));
@@ -295,7 +295,7 @@ impl Rooms {
                 // A frame-count limit alone can pin 256 MiB in a single socket's queue.
                 let budget = self.limits.largest_frame().clamp(4 << 20, Semaphore::MAX_PERMITS);
                 here.state.conns.push(Conn { id: conn, out: Some(out), bytes: Arc::new(Semaphore::new(budget)), member: None });
-                Room::new(&mut here, &self.limits).join(conn, kind, &address).await;
+                Room::new(&mut here, &self.limits).join(conn, kind, &address, ours).await;
             }
             Event::Frame { conn, data, .. } => Room::new(&mut here, &self.limits).frame(conn, &data).await,
             Event::Text { conn, .. } => Room::new(&mut here, &self.limits).text(conn),
@@ -374,7 +374,7 @@ mod tests {
         let mut rooms = Rooms::load(&config, Arc::default()).unwrap();
         for (conn, room) in [(1, [0xaa; 32]), (2, [0xbb; 32])] {
             let (out, mut queue) = mpsc::channel(QUEUE);
-            rooms.handle(Event::Open { conn, room, kind: Kind::Group, address: "test".into(), out }).await;
+            rooms.handle(Event::Open { conn, room, kind: Kind::Group, address: "test".into(), ours: true, out }).await;
             let response = queue.try_recv().unwrap();
             if conn == 1 {
                 assert!(matches!(response, Out::Close(code, _) if code == Refusal::Unavailable.code()));
@@ -392,7 +392,7 @@ mod tests {
         let room = [5; 32];
         let mut rooms = Rooms::load(&config, Arc::default()).unwrap();
         let (out, mut queue) = mpsc::channel(QUEUE);
-        rooms.handle(Event::Open { conn: 1, room, kind: Kind::Group, address: "test".into(), out }).await;
+        rooms.handle(Event::Open { conn: 1, room, kind: Kind::Group, address: "test".into(), ours: true, out }).await;
         queue.try_recv().unwrap();
         let state = rooms.rooms.get_mut(&room).unwrap();
         let mut here = Here { room: &room, state, folder: &rooms.folder, openers: &mut rooms.openers, counts: &rooms.counts, limits: &rooms.limits };

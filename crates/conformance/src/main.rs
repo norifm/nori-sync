@@ -3,10 +3,11 @@
 //! starts either with the short limits the checks expect.
 //!
 //! ```text
-//! nori-sync-conformance <ws://host:port> [--events-log FILE] [--expect-unload] [--public-invites] [--kept-seconds N] [--quiet-seconds N] [--only NAME,...]
+//! nori-sync-conformance <ws://host:port> [--events-log FILE] [--expect-unload] [--public-invites] [--kept-seconds N] [--quiet-seconds N] [--auth KEY] [--only NAME,...]
 //! ```
 //!
-//! `--events-log` is the server's output with debug events on: a `room event` line each time a room's
+//! `--auth` is what a device presents to a server with an auth key; the whole suite then runs as such a
+//! device. `--events-log` is the server's output with debug events on: a `room event` line each time a room's
 //! logic ran, and on Cloudflare a `room loaded` line each time a room was built in memory.
 
 mod client;
@@ -15,7 +16,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use client::{Check, Client, Got, http_get, room_name};
+use client::{AUTH, Check, Client, Got, http_get, room_name};
 use nori_sync_room::{Answer, Kind, Limits, Refusal, Replaces, Request, RequestKind, SECRET_LEN, To};
 use sha2::Digest;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
@@ -36,9 +37,10 @@ macro_rules! checks {
 }
 
 /// In order: the rooms limit last, since it uses up this address's rooms for a minute.
-const CHECKS: [(&str, CheckFn); 17] = checks![
+const CHECKS: [(&str, CheckFn); 18] = checks![
     pages,
     connect_refusals,
+    auth_key,
     members_and_messages,
     simultaneous_joins,
     numbers_are_not_reused,
@@ -67,6 +69,7 @@ fn main() {
             "--public-invites" => options.public_invites = true,
             "--kept-seconds" => options.kept_seconds = args.next().and_then(|s| s.parse().ok()),
             "--quiet-seconds" => options.quiet_seconds = args.next().and_then(|s| s.parse().ok()),
+            "--auth" => _ = args.next().map(|a| AUTH.set(a)),
             "--only" => only = args.next().map(|s| s.split(',').map(str::to_string).collect()),
             base if !base.starts_with("--") => options.base = base.trim_end_matches('/').to_string(),
             other => {
@@ -77,7 +80,7 @@ fn main() {
     }
     if options.base.is_empty() {
         eprintln!(
-            "usage: nori-sync-conformance <ws://host:port> [--events-log FILE] [--expect-unload] [--public-invites] [--kept-seconds N] [--quiet-seconds N] [--only NAME,...]"
+            "usage: nori-sync-conformance <ws://host:port> [--events-log FILE] [--expect-unload] [--public-invites] [--kept-seconds N] [--quiet-seconds N] [--auth KEY] [--only NAME,...]"
         );
         std::process::exit(2);
     }
@@ -159,6 +162,31 @@ async fn connect_refusals(o: &Options) -> Check {
     }
     let mut client = Client::connect_query(&o.base, "too-short", "v=3&kind=jam").await?;
     client.expect_closed(Refusal::BadRequest).await.map_err(|e| format!("a short name: {e}"))
+}
+
+/// Without the auth key a stranger opens no room and joins no group, and a guest joins a jam that runs.
+async fn auth_key(o: &Options) -> Check {
+    if AUTH.get().is_none() {
+        return Ok(());
+    }
+    for kind in [Kind::Group, Kind::Meeting, Kind::Jam] {
+        let name = room_name();
+        let query = format!("v=3&kind={}", kind.query());
+        for wrong in ["", "&auth=", "&auth=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"] {
+            let mut stranger = Client::connect_query(&o.base, &name, &format!("{query}{wrong}")).await?;
+            stranger.expect_closed(Refusal::AuthRequired).await.map_err(|e| format!("{query}{wrong}: {e}"))?;
+        }
+        let (host, _) = Client::join(&o.base, &name, kind).await?;
+        let mut guest = Client::connect_query(&o.base, &name, &query).await?;
+        if kind == Kind::Jam {
+            ensure(matches!(guest.next().await?, Got::Frame(_)), || "a jam's guest was not welcomed".into())?;
+            guest.close().await?;
+        } else {
+            guest.expect_closed(Refusal::AuthRequired).await.map_err(|e| format!("a guest of {query}: {e}"))?;
+        }
+        host.close().await?;
+    }
+    Ok(())
 }
 
 async fn members_and_messages(o: &Options) -> Check {

@@ -6,7 +6,7 @@
 use std::cell::OnceCell;
 use std::rc::Rc;
 
-use nori_sync_room::{Alarm, Count, Key, Limits, Member, Platform, Refusal, Unavailable};
+use nori_sync_room::{Access, Alarm, Count, Key, Limits, Member, Platform, Refusal, Unavailable};
 use worker::*;
 
 #[event(start)]
@@ -89,6 +89,7 @@ pub struct Room {
     state: Rc<State>,
     env: Env,
     limits: Limits,
+    access: Access,
     /// Logs `room loaded` and `room event` lines for the conformance suite.
     debug_events: bool,
 }
@@ -108,22 +109,27 @@ impl DurableObject for Room {
         if let Ok(pair) = worker_sys::WebSocketRequestResponsePair::new(nori_sync_room::PING, nori_sync_room::PONG) {
             state.set_websocket_auto_response(&pair);
         }
-        let limits = Limits::from_vars(|name| env.var(name).ok().map(|v| v.to_string())).unwrap_or_else(|error| {
+        let var = |name: &str| env.var(name).ok().map(|v| v.to_string());
+        let limits = Limits::from_vars(var).unwrap_or_else(|error| {
             console_error!("{error}; the defaults are used");
             Limits::default()
+        });
+        let access = Access::from_vars(var).unwrap_or_else(|error| {
+            console_error!("{error}; no device is let in");
+            Access::NoOne
         });
         let debug_events = env.var("NORI_SYNC_DEBUG_EVENTS").is_ok_and(|v| v.to_string() == "1");
         if debug_events {
             console_log!("room loaded");
         }
-        Room { state: Rc::new(state), env, limits, debug_events }
+        Room { state: Rc::new(state), env, limits, access, debug_events }
     }
 
     async fn fetch(&self, req: Request) -> Result<Response> {
         let url = req.url()?;
         let Some(Ok(connect)) = nori_sync_room::parse_connect(url.path(), url.query()) else { return Response::error("not a room", 400) };
         let address = req.headers().get("CF-Connecting-IP")?.unwrap_or_default();
-        let kind = connect.kind;
+        let (kind, ours) = (connect.kind, self.access.admits(connect.auth));
         let pair = WebSocketPair::new()?;
         let room = self.clone();
         // The new-room limiter awaits outside storage's input gate. Finish admission before
@@ -133,7 +139,7 @@ impl DurableObject for Room {
                 room.state.accept_web_socket(&pair.server);
                 let sockets = OnceCell::new();
                 let mut here = room.here(&sockets);
-                nori_sync_room::Room::new(&mut here, &room.limits).join(&pair.server, kind, &address).await;
+                nori_sync_room::Room::new(&mut here, &room.limits).join(&pair.server, kind, &address, ours).await;
                 Ok(pair.client)
             })
             .await
