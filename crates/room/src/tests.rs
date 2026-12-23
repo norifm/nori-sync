@@ -98,6 +98,8 @@ struct Rig {
     shell: Shell,
     limits: Limits,
     next: u32,
+    /// The connections that join are the operator's devices, or the server is open.
+    ours: bool,
 }
 
 impl Rig {
@@ -106,7 +108,7 @@ impl Rig {
     }
 
     fn with(limits: Limits) -> Rig {
-        Rig { shell: Shell { now: START, ..Shell::default() }, limits, next: 0 }
+        Rig { shell: Shell { now: START, ..Shell::default() }, limits, next: 0, ours: true }
     }
 
     fn room(&mut self) -> Room<'_, Shell> {
@@ -116,9 +118,9 @@ impl Rig {
     /// A connection accepted and handed to the room; its frames so far are taken.
     fn join(&mut self, kind: Kind) -> u32 {
         self.next += 1;
-        let conn = self.next;
+        let (conn, ours) = (self.next, self.ours);
         self.shell.open.push(conn);
-        run(self.room().join(conn, kind, "198.51.100.7"));
+        run(self.room().join(conn, kind, "198.51.100.7", ours));
         conn
     }
 
@@ -644,14 +646,39 @@ fn a_broken_store_refuses_without_losing_members() {
     assert_eq!(rig.shell.closed.get(&a), None);
 }
 
+/// On a server with an auth key a stranger opens nothing and stores nothing; a jam's guest gets in while the
+/// host is there.
+#[test]
+fn without_the_auth_key_only_a_running_jam_lets_a_guest_in() {
+    for kind in [Kind::Group, Kind::Meeting, Kind::Jam] {
+        let mut rig = Rig::new();
+        rig.ours = false;
+        assert_eq!(rig.refused(kind), Refusal::AuthRequired, "{kind:?}");
+        assert!(rig.shell.writes.is_empty() && rig.shell.store.is_empty());
+        rig.ours = true;
+        let (host, _) = rig.member(kind);
+        rig.ours = false;
+        if kind != Kind::Jam {
+            assert_eq!(rig.refused(kind), Refusal::AuthRequired, "{kind:?}");
+            continue;
+        }
+        let (guest, welcome) = rig.member(kind);
+        assert_eq!(rig.take(host), [joined(welcome.you)]);
+        rig.leave(host);
+        rig.leave(guest);
+        assert_eq!(rig.refused(kind), Refusal::AuthRequired, "the jam is over");
+    }
+}
+
 #[test]
 fn connect_requests_are_read_or_refused() {
     let name = "A".repeat(43);
     let path = format!("/room/{name}");
     let plus = format!("/room/{}", "+".repeat(43));
     let path = path.as_str();
-    assert_eq!(parse_connect(path, Some("kind=meeting&v=3")), Some(Ok(Connect { name: &name, kind: Kind::Meeting })));
-    assert_eq!(parse_connect(path, Some("kind=group&v=3")), Some(Ok(Connect { name: &name, kind: Kind::Group })));
+    assert_eq!(parse_connect(path, Some("kind=meeting&v=3")), Some(Ok(Connect { name: &name, kind: Kind::Meeting, auth: None })));
+    assert_eq!(parse_connect(path, Some("kind=group&v=3")), Some(Ok(Connect { name: &name, kind: Kind::Group, auth: None })));
+    assert_eq!(parse_connect(path, Some("v=3&kind=jam&auth=abc")), Some(Ok(Connect { name: &name, kind: Kind::Jam, auth: Some("abc") })));
     for (path, query, refusal) in [
         (path, Some("v=2&kind=group"), Refusal::VersionUnsupported),
         (path, Some("v=2&max_v=3&kind=group"), Refusal::VersionUnsupported),

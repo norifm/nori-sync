@@ -3,6 +3,7 @@
 //! each event to [`Room`]. Nothing lives in memory between events: what a room needs travels with each
 //! connection ([`Member`]) or sits in its store, so a room can be unloaded whenever it is idle.
 
+mod access;
 mod frame;
 mod limits;
 mod platform;
@@ -10,6 +11,7 @@ mod room;
 #[cfg(test)]
 mod tests;
 
+pub use access::{Access, AuthKey};
 pub use frame::{Answer, Replaces, Request, RequestKind, SECRET_LEN, To, Welcome};
 pub use limits::Limits;
 pub use platform::{Alarm, Count, Key, Platform, Unavailable};
@@ -88,10 +90,11 @@ pub enum Refusal {
     NoMember,
     Changed,
     KeptOff,
+    AuthRequired,
 }
 
 impl Refusal {
-    pub const ALL: [Refusal; 14] = [
+    pub const ALL: [Refusal; 15] = [
         Refusal::BadRequest,
         Refusal::VersionUnsupported,
         Refusal::WrongKind,
@@ -106,6 +109,7 @@ impl Refusal {
         Refusal::NoMember,
         Refusal::Changed,
         Refusal::KeptOff,
+        Refusal::AuthRequired,
     ];
 
     /// The WebSocket close code, also the code in a `refused` frame.
@@ -134,26 +138,29 @@ impl Refusal {
             Refusal::NoMember => "no_member",
             Refusal::Changed => "changed",
             Refusal::KeptOff => "kept_off",
+            Refusal::AuthRequired => "auth_required",
         }
     }
 }
 
-/// A connect request that names a room: `/room/<name>?v=3&kind=<kind>`.
+/// A connect request that names a room: `/room/<name>?v=3&kind=<kind>[&auth=<auth>]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connect<'a> {
     pub name: &'a str,
     pub kind: Kind,
+    /// What a device presents to a server with an auth key ([`Access`]).
+    pub auth: Option<&'a str>,
 }
 
 /// Reads a connect request's path and query. None when the path is not a room's; a refusal when it is
 /// one but the request is not acceptable.
-pub fn parse_connect<'a>(path: &'a str, query: Option<&str>) -> Option<Result<Connect<'a>, Refusal>> {
+pub fn parse_connect<'a>(path: &'a str, query: Option<&'a str>) -> Option<Result<Connect<'a>, Refusal>> {
     let name = path.strip_prefix("/room/")?;
     let param = |key: &str| query.unwrap_or_default().split('&').filter_map(|kv| kv.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| v);
     let version = param("v").and_then(|v| v.parse::<u8>().ok());
     Some(if version == Some(VERSION) {
         match (valid_name(name), param("kind").and_then(Kind::from_query)) {
-            (true, Some(kind)) => Ok(Connect { name, kind }),
+            (true, Some(kind)) => Ok(Connect { name, kind, auth: param("auth") }),
             _ => Err(Refusal::BadRequest),
         }
     } else {

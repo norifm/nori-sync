@@ -31,7 +31,7 @@ There are two ways to run it, from one implementation:
 
 The self-hosted server reports counts at `GET /stats`. On Cloudflare, the dashboard shows traffic
 and the Worker logs refusals by reason. Leave invocation logs off. They can include request URLs,
-and a room's URL contains its name. If you run a reverse proxy, exclude `/room/` from access logs.
+and a room's URL contains its name and, on a server with an auth key, what lets a device in. If you run a reverse proxy, exclude `/room/` from access logs.
 
 ## Limits
 
@@ -85,9 +85,36 @@ The program's own settings, besides the limits:
 | `NORI_SYNC_DATA` | `data` (`/data` in Docker) | The folder for stored rooms |
 | `NORI_SYNC_TRUST_PROXY` | off | `1`: the client's address is the last `X-Forwarded-For` entry |
 | `NORI_SYNC_QUIET_SECONDS` | `100` | How long a jam's member may be silent before the server pings it. No answer within 15 seconds ends its connection. Group and meeting rooms wait three times as long |
+| `NORI_SYNC_AUTH_HASH` | | Keeps the server to your own devices: see [Keep it to your devices](#keep-it-to-your-devices) |
 | `NORI_SYNC_DEBUG_EVENTS` | off | `1`: one `room event` line for each event a room handles. For the conformance suite |
 
 Without Docker: `cargo run --release -p nori-sync-server`.
+
+### Keep it to your devices
+
+Without this, anyone who knows the address can use the server. An auth key keeps it to you, and a device
+that has it needs no pairing.
+
+1. Make a key:
+
+   ```sh
+   docker compose run --rm nori-sync auth-key
+   ```
+
+   Without Docker: `cargo run --release -p nori-sync-server -- auth-key`. It prints the key and a
+   setting. Save the key where you keep passwords, because the server never has it.
+2. Give the server the setting it printed, `NORI_SYNC_AUTH_HASH=…`, and restart it.
+3. In nori on each device, set the sync server's address and type the key under **Auth key**. The device
+   joins your group and gets its profiles, also while your other devices are off.
+
+People you invite to a jam need no key: a jam that one of your devices started is open to whoever has its
+link.
+
+The setting is no secret. It lets nobody in and helps nobody read what your devices store.
+
+If you lose a device, make a new key first, change the setting and type the new key on the devices you
+still have. They stay paired, and the lost device can no longer connect. Then unpair it in nori on one of
+them. The other way around, the lost device could use the old key to join again.
 
 If a room file is unreadable at startup, the self-hosted server leaves it untouched and refuses
 connections to that room. Other rooms remain available. Stop the server, back up the data folder,
@@ -110,7 +137,8 @@ You need a Cloudflare account, Rust with the `wasm32-unknown-unknown` target
 
 1. In `cloudflare/wrangler.toml`, change `routes` to a domain on your account. It names nori's public
    server, `sync.norifm.com`. Without `routes` the server answers at `nori-sync.<account>.workers.dev`.
-2. Optionally set the limits under `[vars]`.
+2. Optionally set the limits under `[vars]`, and `NORI_SYNC_AUTH_HASH` to
+   [keep it to your devices](#keep-it-to-your-devices).
 3. Deploy:
 
    ```sh
@@ -184,12 +212,13 @@ cargo test -j4 --workspace          # the room logic on a clock the tests move, 
 tools/conformance.sh self           # the suite against the self-hosted program
 tools/conformance.sh docker         # against its Docker image
 tools/conformance.sh cloudflare     # against the Worker in `wrangler dev`, locally
+tools/conformance.sh self --auth    # with an auth key; any of the three takes it
 ```
 
 The conformance suite (`crates/conformance`) speaks the protocol over real WebSockets and runs
 unchanged against each shell, started with short limits. It checks connecting and refusals, members and
 messages, member numbers, time, kinds and full rooms, frame and rate limits, keep-alive, silent members
-(self-hosted only), the kept copy and its expiry, a meeting room's end, a jam room leaving nothing, a
+(self-hosted only), a server with an auth key, the kept copy and its expiry, a meeting room's end, a jam room leaving nothing, a
 room unloaded while idle carrying on (and that pings alone do not wake it), and the new-rooms limit.
 
 To check concurrent reconnects alone, run `tools/conformance.sh cloudflare --only simultaneous_joins`

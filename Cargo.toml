@@ -12,6 +12,7 @@ license = "MIT"
 nori-sync-room = { path = "crates/room" }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
+hkdf = "0.12"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "fs"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "query"] }
 tokio-tungstenite = "0.28"

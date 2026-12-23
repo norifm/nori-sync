@@ -4,7 +4,7 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use nori_sync_room::Limits;
+use nori_sync_room::{Access, Limits};
 
 pub struct Config {
     pub bind: IpAddr,
@@ -19,6 +19,7 @@ pub struct Config {
     /// Writes a line for each event a room handles, for the conformance suite.
     pub debug_events: bool,
     pub limits: Limits,
+    pub access: Access,
     /// How long a jam's member may be silent before the server asks whether it is still there.
     pub quiet: Duration,
     /// Frames larger than this end the connection before a room sees them.
@@ -42,6 +43,7 @@ impl Config {
             quiet: Duration::from_secs(quiet.ok_or("NORI_SYNC_QUIET_SECONDS is not a number of seconds from 1 to 86400")?),
             max_websocket_message: limits.largest_frame().max(1 << 20),
             limits,
+            access: Access::from_vars(&var)?,
         })
     }
 }

@@ -12,7 +12,7 @@ opaque blob for a group room if asked, and serves the pages that a jam invite an
 A member opens a WebSocket to:
 
 ```
-GET /room/<name>?v=3&kind=<kind>
+GET /room/<name>?v=3&kind=<kind>[&auth=<access>]
 ```
 
 over `wss://` (or `ws://` for a local server). The query's order does not matter. Other query
@@ -23,6 +23,7 @@ parameters are ignored.
 | `<name>` | The room's name: exactly 43 characters of base64url without padding (`A-Z a-z 0-9 - _`), which is 32 bytes. The client makes it (random, or a one-way fingerprint of a key). Whoever knows it can join, so it is a secret; the server never logs it. The one exception is the meeting room of a short pairing code, named from the code's four public characters: anyone can guess it, and the clients' key exchange in it, not its name, keeps the pairing safe (see [Kinds of room](#kinds-of-room)) |
 | `v` | Use `3`. The server refuses a missing or unsupported version with `version_unsupported` |
 | `kind` | `group`, `meeting` or `jam` (below). Missing or another value: `bad_request` |
+| `<access>` | What a device presents to a [private server](#a-private-server). Other servers ignore it |
 
 The server always completes the WebSocket handshake, also to refuse: it then closes at once with a
 close code from [Refusals](#refusals), so that a browser, which cannot read an HTTP status, still learns
@@ -52,6 +53,50 @@ A client pairing by a short code that a person types meets in a meeting room nam
 which only has about a million names. The other part never reaches the server: the two devices run a
 password-authenticated key exchange with it in the room, and each wrong guess costs a code. The limit on
 connections keeps anyone from trying one room again and again; the server needs no other rule for it.
+
+## A private server
+
+A server someone runs for their own devices can have an **auth key**. The operator makes it with
+`nori-sync-server auth-key` and types it into nori on each device. The server is given only a hash
+(`NORI_SYNC_AUTH_HASH`), so it can tell the operator's devices from others and still read nothing.
+
+A connection without the right `auth` is refused with `auth_required`, with one exception: it may join a
+`jam` room that has members. So a device of the operator opens a jam, and whoever got its link joins.
+
+**The key's text** is 25 characters from `23456789ABCDEFGHJKMNPQRSTUVWXYZ` (31 of them), written as five
+groups of five joined with `-`. The first 24 are random. The last checks them: it is the character at the
+first byte of SHA-256 of the 24 characters, modulo 31. A client takes the text in any case, with or
+without `-` and spaces, and refuses one whose last character is wrong before it connects.
+
+**What is made from it** is HKDF-SHA256 (RFC 5869) without a salt, over the 25 capitals as ASCII, 32
+bytes for each `info`:
+
+| `info` | What |
+|---|---|
+| `nori sync access` | As base64url without padding (43 characters), it is the `auth` of every connection. `NORI_SYNC_AUTH_HASH` is the SHA-256 of these 43 characters, as 64 hex digits |
+| `nori sync home room` | The home room's name, as base64url |
+| `nori sync home seal` | The key that seals the home room's kept copy |
+| `nori sync home secret` | The write secret of the home room's kept copy |
+
+Only the first concerns the server. For example:
+
+```
+auth key            34567-89ABC-DEFGH-JKMNP-QRSTH
+auth                s8jlUKVH7Bn_gdKo0u2nb_XQh7pUYqKs-wGrFjQ4ts0
+NORI_SYNC_AUTH_HASH 467835d65be3b02da88549bac551baf8e92939a384b12ce15bcb939b46cbb0bc
+```
+
+**The home room** is how a device finds the operator's group without pairing. It is an ordinary `group`
+room whose kept copy names the group's key, sealed. A device with the auth key reads the copy, and joins
+that group, starting from the group's own kept copy, so no other device has to be connected. When there is
+no copy, it stores one that names its own group, with `kept_swap` in place of nothing, so of two devices
+that start together one makes the group and the other finds it. When a device's removal gives the group a
+new key, a remaining device replaces the copy. Each device reads it once a week, which keeps it from
+expiring.
+
+A device keeps the auth key with its group. Whoever holds a lost device therefore holds the auth key too.
+Give the server and the remaining devices a new one first, then unpair the lost device: unpaired first, it
+could read the group's new key in the home room.
 
 ## Frames
 
@@ -246,6 +291,7 @@ still talk directly) and try again later.
 | 4011 | `no_member` | `refused` | A `send_to` to a member who is not in the room |
 | 4012 | `changed` | `refused` | A `kept_swap` named a copy other than the one stored. Read it again, merge, swap again |
 | 4013 | `kept_off` | `refused` | The group turned its kept copy off: a `kept_put`, or a `kept_swap` that does not turn it on, saves nothing |
+| 4014 | `auth_required` | close | A [private server](#a-private-server), and no `auth` or a wrong one. Ask for the auth key. A jam's guest may have come before the host: retry after a backoff |
 
 The close frame's reason is the code's name, for logs. Standard close codes can also come: 1001 (the
 server is going away), 1006 (the network dropped), 1009 (a frame far too large), 1011 (a server error).

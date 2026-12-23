@@ -1,6 +1,7 @@
 //! A member as the suite plays it: a WebSocket speaking PROTOCOL.md.
 
 use std::hash::{BuildHasher, RandomState};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -11,6 +12,9 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 pub type Check = Result<(), String>;
+
+/// What [`Client::connect`] presents to a server with an auth key.
+pub static AUTH: OnceLock<String> = OnceLock::new();
 
 /// How long the suite waits for something the server should send at once.
 pub const PROMPT: Duration = Duration::from_secs(5);
@@ -59,7 +63,8 @@ impl Client {
     }
 
     pub async fn connect(base: &str, name: &str, kind: Kind) -> Result<Client, String> {
-        Client::connect_query(base, name, &format!("v=3&kind={}", kind.query())).await
+        let auth = AUTH.get().map(|a| format!("&auth={a}")).unwrap_or_default();
+        Client::connect_query(base, name, &format!("v=3&kind={}{auth}", kind.query())).await
     }
 
     /// Connects and reads the welcome.

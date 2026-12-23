@@ -17,6 +17,7 @@ use axum::routing::get;
 use tokio::sync::mpsc;
 
 use config::Config;
+use nori_sync_room::AuthKey;
 use rooms::{Counts, Rooms};
 
 /// What every request handler shares.
@@ -29,6 +30,14 @@ struct Server {
 }
 
 fn main() {
+    match std::env::args().nth(1).as_deref() {
+        None => {}
+        Some("auth-key") => return new_auth_key(),
+        Some(other) => {
+            eprintln!("nori-sync: no command {other:?}. `auth-key` makes a key for your devices; without a command the server runs");
+            std::process::exit(2);
+        }
+    }
     let config = match Config::from_env(|name| std::env::var(name).ok()) {
         Ok(config) => config,
         Err(error) => {
@@ -41,6 +50,17 @@ fn main() {
         eprintln!("nori-sync: {error}");
         std::process::exit(1);
     }
+}
+
+/// Prints a new auth key and the setting that lets its devices in. Nothing keeps the key here.
+fn new_auth_key() {
+    let key = AuthKey::new(|| {
+        let mut byte = [0];
+        getrandom::fill(&mut byte).expect("the system has randomness");
+        byte[0]
+    });
+    println!("Auth key, to type into nori on each of your devices:\n\n    {}\n", key.text());
+    println!("The server's setting. It is not secret, and nori cannot use it as the key:\n\n    {}", key.setting());
 }
 
 async fn serve(config: Config) -> std::io::Result<()> {
@@ -117,7 +137,8 @@ async fn room(
         true => forwarded_for(&headers).unwrap_or_else(|| peer.ip().to_string()),
         false => peer.ip().to_string(),
     };
-    let connect = nori_sync_room::parse_connect(uri.path(), uri.query()).map(|c| c.map(|c| (rooms::room_key(c.name), c.kind)));
+    let connect =
+        nori_sync_room::parse_connect(uri.path(), uri.query()).map(|c| c.map(|c| (rooms::room_key(c.name), c.kind, server.config.access.admits(c.auth))));
     let Some(connect) = connect else { return StatusCode::NOT_FOUND.into_response() };
     let max = server.config.max_websocket_message;
     let open = server.open.clone();

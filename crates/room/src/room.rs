@@ -83,16 +83,21 @@ impl<'a, P: Platform> Room<'a, P> {
     }
 
     /// A connection the shell accepted for this room, from `address`, asking for a `kind` of room: it
-    /// becomes a member, or is closed with the reason.
-    pub async fn join(&mut self, conn: P::Conn, kind: Kind, address: &str) {
-        if let Err(refusal) = self.admit(conn, kind, address).await {
+    /// becomes a member, or is closed with the reason. `ours` when the server is open to it anyway
+    /// ([`crate::Access::admits`]).
+    pub async fn join(&mut self, conn: P::Conn, kind: Kind, address: &str, ours: bool) {
+        if let Err(refusal) = self.admit(conn, kind, address, ours).await {
             self.p.count(Count::Refused(refusal));
             self.p.close(conn, refusal);
         }
     }
 
-    async fn admit(&mut self, conn: P::Conn, kind: Kind, address: &str) -> Result<(), Refusal> {
+    async fn admit(&mut self, conn: P::Conn, kind: Kind, address: &str, ours: bool) -> Result<(), Refusal> {
         let others = self.members();
+        // Anyone the host sent the link may join a jam, once it runs. Everything else is for the operator's devices.
+        if !ours && (kind != Kind::Jam || others.is_empty()) {
+            return Err(Refusal::AuthRequired);
+        }
         let now = self.p.now_us();
         let unavailable = |_: Unavailable| Refusal::Unavailable;
         let active = others.first().map(|(_, m)| m.kind);
@@ -470,6 +475,6 @@ impl<'a, P: Platform> Room<'a, P> {
 }
 
 /// Compares two hashes in time that does not depend on where they differ.
-fn same(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
