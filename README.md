@@ -27,6 +27,7 @@ There are two ways to run it, from one implementation:
 | How many members a room has, when messages pass and how large they are | Yes | No |
 | Message contents | Encrypted by the devices; the server never looks inside | No |
 | A group's kept copy | An encrypted blob and its size | Yes, if the group asked for one: the blob, the SHA-256 of its write secret, and when a member last connected; once the group turns it off, only a marker saying so instead of the blob. Deleted 8 weeks after the last connection. After a device is unpaired, an encrypted handoff to the group's new room replaces it, for 400 days after the last connection |
+| Which devices left a group | An encrypted blob and its size, in a room of its own | Yes, once a device leaves, with or without a kept copy: the blob, the SHA-256 of its write secret, and when a device last connected to that room. Deleted 8 weeks after the last connection |
 | A pairing (meeting) room | | When it opened, for 65 minutes |
 
 The self-hosted server reports counts at `GET /stats`. On Cloudflare, the dashboard shows traffic
