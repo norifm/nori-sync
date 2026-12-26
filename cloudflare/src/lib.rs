@@ -17,14 +17,15 @@ fn start() {
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     let url = req.url()?;
+    let public = matches!(url.host_str(), Some("sync.nori.fm" | "sync.norifm.com"));
     match url.path() {
         "/" => text(nori_sync_room::ABOUT),
         // Old public invitations point at the relay. A redirect without a fragment lets
         // the browser carry the key to the player without sending it to either server.
-        "/jam" if url.host_str() == Some("sync.norifm.com") => Response::redirect_with_status(Url::parse("https://app.norifm.com/jam")?, 302),
+        "/jam" if public => Response::redirect_with_status(Url::parse("https://app.nori.fm/jam")?, 302),
         "/jam" => page(nori_sync_room::INVITE_PAGE),
         // A link's item is in its fragment, which the browser carries across the redirect the same way.
-        "/share" if url.host_str() == Some("sync.norifm.com") => Response::redirect_with_status(Url::parse("https://app.norifm.com/share")?, 302),
+        "/share" if public => Response::redirect_with_status(Url::parse("https://app.nori.fm/share")?, 302),
         "/share" => page(nori_sync_room::SHARE_PAGE),
         "/.well-known/assetlinks.json" => {
             let list = |name: &str| env.var(name).map(|v| nori_sync_room::setting_list(&v.to_string())).unwrap_or_default();

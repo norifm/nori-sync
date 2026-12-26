@@ -1,6 +1,6 @@
 # nori sync server
 
-A small public relay for [nori](https://norifm.com), the music player. It lets the devices a person
+A small public relay for [nori](https://nori.fm), the music player. It lets the devices a person
 paired talk to each other from anywhere, and it carries a jam's messages between its host and guests.
 Devices encrypt every message before they send it. The server passes the messages on; it cannot read
 them.
@@ -128,7 +128,7 @@ A full queue closes the connection. A socket write times out after 15 seconds.
 
 Changes to nori's public relay go through a pull request to `main`. The required `check` job
 tests both implementations locally in CI. After merge, [Check and deploy](.github/workflows/deploy.yml)
-checks the merged revision and deploys it to [sync.norifm.com](https://sync.norifm.com/).
+checks the merged revision and deploys it to [sync.nori.fm](https://sync.nori.fm/).
 Verify the production job for that commit and check the protocol version returned by `GET /`.
 
 ### Deploy your own Worker
@@ -137,7 +137,7 @@ You need a Cloudflare account, Rust with the `wasm32-unknown-unknown` target
 (`rustup target add wasm32-unknown-unknown`) and Node.js.
 
 1. In `cloudflare/wrangler.toml`, change `routes` to a domain on your account. It names nori's public
-   server, `sync.norifm.com`. Without `routes` the server answers at `nori-sync.<account>.workers.dev`.
+   server, `sync.nori.fm`, and its legacy alias, `sync.norifm.com`. Without `routes` the server answers at `nori-sync.<account>.workers.dev`.
 2. Optionally set the limits under `[vars]`, and `NORI_SYNC_AUTH_HASH` to
    [keep it to your devices](#keep-it-to-your-devices).
 3. Deploy:
