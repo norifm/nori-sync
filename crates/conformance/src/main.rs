@@ -123,7 +123,7 @@ async fn pages(o: &Options) -> Check {
     ensure(status == 200 && body == nori_sync_room::ABOUT, || format!("GET / gave {status} {body:?}"))?;
     let (status, head, body) = http_get(&base, "/jam").await?;
     if o.public_invites {
-        ensure(status == 302 && head.lines().any(|line| line == "location: https://app.norifm.com/jam"), || {
+        ensure(status == 302 && head.lines().any(|line| line == "location: https://app.nori.fm/jam"), || {
             format!("GET /jam gave {status} without a redirect to the public player")
         })?;
     } else {
@@ -133,7 +133,7 @@ async fn pages(o: &Options) -> Check {
     }
     let (status, head, body) = http_get(&base, "/share").await?;
     if o.public_invites {
-        ensure(status == 302 && head.lines().any(|line| line == "location: https://app.norifm.com/share"), || {
+        ensure(status == 302 && head.lines().any(|line| line == "location: https://app.nori.fm/share"), || {
             format!("GET /share gave {status} without a redirect to the public player")
         })?;
     } else {

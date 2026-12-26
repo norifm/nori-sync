@@ -239,7 +239,7 @@ connection if nothing comes back within 15 s. The others then get `left`. A clie
 WebSocket libraries do by themselves.
 
 The Worker does not ping, and Cloudflare need not notice either: a client whose process was frozen was
-still a member of its jam room on sync.norifm.com 25 minutes later. So a member in the room may not be
+still a member of its jam room on sync.nori.fm 25 minutes later. So a member in the room may not be
 there to answer. A client that waits for one decides by itself how long.
 
 ### Reconnecting
@@ -301,8 +301,8 @@ answer, and a connection that sends twice its limit in a minute is closed.
 
 ## The invite page
 
-The public player opens invitations at `https://app.norifm.com/jam`. The public relay redirects
-`https://sync.norifm.com/jam` there with a 302 and no fragment in the Location header. The browser
+The public player opens invitations at `https://app.nori.fm/jam`. The public relay redirects
+`https://sync.nori.fm/jam` there with a 302 and no fragment in the Location header. The browser
 carries the original fragment across the redirect. Self-hosted relays serve their own invite page,
 or the operator can serve the web player at that address.
 
@@ -342,7 +342,7 @@ directly, without the page.
 ## The share page
 
 A link to a song, an album or a playlist opens at `/share`, served and redirected like `/jam`: the
-public relay sends `https://sync.norifm.com/share` to `https://app.norifm.com/share`, and a self-hosted
+public relay sends `https://sync.nori.fm/share` to `https://app.nori.fm/share`, and a self-hosted
 relay serves its own page.
 
 ```

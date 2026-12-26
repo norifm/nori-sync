@@ -1,6 +1,6 @@
-# Checks every push and pull request; a push to main that passes is deployed to Cloudflare (sync.norifm.com).
+# Checks every push and pull request; a push to main that passes is deployed to Cloudflare (sync.nori.fm).
 # The deploy needs the repository secrets CLOUDFLARE_API_TOKEN (Workers Scripts and Workers Routes edit,
-# Zone read for norifm.com) and CLOUDFLARE_ACCOUNT_ID.
+# Zone read for nori.fm and norifm.com) and CLOUDFLARE_ACCOUNT_ID.
 name: Check and deploy
 
 on:
@@ -47,7 +47,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: production
-      url: https://sync.norifm.com
+      url: https://sync.nori.fm
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

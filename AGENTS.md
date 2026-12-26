@@ -91,5 +91,5 @@ The required `check` job runs on PRs. Merging into `main` triggers
 [Check and deploy](.github/workflows/deploy.yml), which checks the merged revision before
 deploying it to Cloudflare Workers. A passing PR check alone does not publish anything.
 After an authorized merge, verify the production job for that commit and the response from
-[the public relay](https://sync.norifm.com/). Never bypass the PR or deploy manually to
+[the public relay](https://sync.nori.fm/). Never bypass the PR or deploy manually to
 work around a failed check.
