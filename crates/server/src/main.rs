@@ -1,6 +1,7 @@
 //! The self-hosted nori sync server: one process, every room in memory, rooms with something stored in a
 //! file each. Configured by environment variables (README.md).
 
+mod audio;
 mod config;
 mod connection;
 mod rooms;
@@ -79,7 +80,8 @@ async fn serve(config: Config) -> std::io::Result<()> {
         .route("/.well-known/assetlinks.json", get(asset_links))
         .route("/stats", get(stats))
         .route("/room/{name}", get(room))
-        .with_state(server.clone());
+        .with_state(server.clone())
+        .merge(audio::routes(&server.config));
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(shutdown_signal()).await?;
     // Tell every member the server is going away, then give their connections a moment to close.
     let _ = events.send(rooms::Event::Shutdown).await;

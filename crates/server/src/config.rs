@@ -20,6 +20,7 @@ pub struct Config {
     pub debug_events: bool,
     pub limits: Limits,
     pub access: Access,
+    pub jam_audio: bool,
     /// How long a jam's member may be silent before the server asks whether it is still there.
     pub quiet: Duration,
     /// Frames larger than this end the connection before a room sees them.
@@ -31,6 +32,11 @@ impl Config {
         let parse = |name: &str, default: &str| var(name).unwrap_or_else(|| default.to_string());
         let switch = |name: &str| matches!(var(name).as_deref(), Some("1" | "true" | "yes"));
         let limits = Limits::from_vars(&var)?;
+        let access = Access::from_vars(&var)?;
+        let jam_audio = var("NORI_SYNC_JAM_AUDIO").as_deref() == Some("true");
+        if jam_audio && !matches!(access, Access::Key(_)) {
+            return Err("NORI_SYNC_JAM_AUDIO=true requires NORI_SYNC_AUTH_HASH".into());
+        }
         let quiet = parse("NORI_SYNC_QUIET_SECONDS", "100").trim().parse().ok().filter(|s| (1..=86_400).contains(s));
         Ok(Config {
             bind: parse("NORI_SYNC_BIND", "0.0.0.0").parse().map_err(|_| "NORI_SYNC_BIND is not an IP address")?,
@@ -43,7 +49,8 @@ impl Config {
             quiet: Duration::from_secs(quiet.ok_or("NORI_SYNC_QUIET_SECONDS is not a number of seconds from 1 to 86400")?),
             max_websocket_message: limits.largest_frame().max(1 << 20),
             limits,
-            access: Access::from_vars(&var)?,
+            access,
+            jam_audio,
         })
     }
 }

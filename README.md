@@ -7,7 +7,8 @@ them.
 
 The server keeps rooms. Each room passes messages between its members, answers time requests, and can
 keep one encrypted copy of a group's profiles. It also serves the pages that a jam invite and a share
-link open. It does nothing else, and it never carries music.
+link open. The public relay never carries music. On a private self-hosted server you can
+[enable encrypted Jam audio](#relay-jam-audio) as a fallback.
 
 [PROTOCOL.md](PROTOCOL.md) is the full protocol, enough to write a client.
 
@@ -28,6 +29,7 @@ There are two ways to run it, from one implementation:
 | Message contents | Encrypted by the devices; the server never looks inside | No |
 | A group's kept copy | An encrypted blob and its size | Yes, if the group asked for one: the blob, the SHA-256 of its write secret, and when a member last connected; once the group turns it off, only a marker saying so instead of the blob. Deleted 8 weeks after the last connection. After a device is unpaired, an encrypted handoff to the group's new room replaces it, for 400 days after the last connection |
 | Which devices left a group | An encrypted blob and its size, in a room of its own | Yes, once a device leaves, with or without a kept copy: the blob, the SHA-256 of its write secret, and when a device last connected to that room. Deleted 8 weeks after the last connection |
+| Jam audio, only when enabled on a private server | Transfer times, sizes and opaque chunks | In process memory for up to 45 seconds. A read ticket links requests for the same chunk |
 | A pairing (meeting) room | | When it opened, for 65 minutes |
 
 The self-hosted server reports counts at `GET /stats`. On Cloudflare, the dashboard shows traffic
@@ -36,7 +38,7 @@ and a room's URL contains its name and, on a server with an auth key, what lets 
 
 ## Limits
 
-The limits keep the server free to run and keep music off it. Each one refuses with a code the client
+The limits below apply to rooms. Each one refuses with a code the client
 shows (see [PROTOCOL.md](PROTOCOL.md#refusals)). Change them with these variables: environment variables
 for the self-hosted program, `[vars]` in `cloudflare/wrangler.toml` for Cloudflare.
 
@@ -87,6 +89,7 @@ The program's own settings, besides the limits:
 | `NORI_SYNC_TRUST_PROXY` | off | `1`: the client's address is the last `X-Forwarded-For` entry |
 | `NORI_SYNC_QUIET_SECONDS` | `100` | How long a jam's member may be silent before the server pings it. No answer within 15 seconds ends its connection. Group and meeting rooms wait three times as long |
 | `NORI_SYNC_AUTH_HASH` | | Keeps the server to your own devices: see [Keep it to your devices](#keep-it-to-your-devices) |
+| `NORI_SYNC_JAM_AUDIO` | off | Set to `true` to [relay Jam audio](#relay-jam-audio). Requires `NORI_SYNC_AUTH_HASH` |
 | `NORI_SYNC_DEBUG_EVENTS` | off | `1`: one `room event` line for each event a room handles. For the conformance suite |
 
 Without Docker: `cargo run --release -p nori-sync-server`.
@@ -123,6 +126,40 @@ restore the affected file from a known good backup and restart. Logs omit room n
 
 Each connection has a 4 MiB outgoing queue budget, raised to fit one frame if configured larger.
 A full queue closes the connection. A socket write times out after 15 seconds.
+
+### Relay Jam audio
+
+Use this fallback when a listener cannot fetch a song from the music server. It costs upload
+bandwidth on the host and outgoing bandwidth on your sync server for each download. The public
+relay and Cloudflare Worker do not offer it.
+
+1. [Make the server private](#keep-it-to-your-devices). Keep the auth key on your own devices.
+2. In your Compose file, add both settings under the `nori-sync` service, replacing the example
+   hash with the value printed by `auth-key`. Run `docker compose up -d --build` again. For a
+   native installation, set the same environment variables and restart the process.
+
+   ```yaml
+   environment:
+     NORI_SYNC_AUTH_HASH: "<64 hex digits>"
+     NORI_SYNC_JAM_AUDIO: "true"
+   ```
+
+3. Use HTTPS. Forward `GET`, `POST` and `OPTIONS` on `/jam-audio` to the same process, preserving
+   `Authorization`, `Content-Type` and CORS headers. Allow request bodies up to at least 263,168
+   bytes. If your public sync URL ends in `/sync`, forward `/sync/jam-audio` to `/jam-audio`.
+   Disable proxy caching, disk buffering and logging of headers and bodies for this route.
+4. Check the public URL. This command should print exactly `nori-jam-audio-v1`.
+
+   ```sh
+   curl -fsS https://sync.example.com/jam-audio
+   ```
+
+Only devices with server access can upload. Guests receive a separate read ticket for each
+encrypted chunk. Anyone with a ticket can fetch that ciphertext until it expires. The server
+sees transfer timing, sizes and connecting addresses. It keeps up to 32 MiB of chunks in RAM.
+Chunks expire after 45 seconds and can disappear sooner under load or on restart. A busy server
+can refuse uploads. Remove `NORI_SYNC_JAM_AUDIO` and restart to disable the route and clear all
+tickets. The same check then returns HTTP 404.
 
 ## Deploy to Cloudflare
 
