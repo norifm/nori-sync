@@ -1,4 +1,4 @@
-//! Optional private relay for opaque, short-lived Jam audio chunks. Separate from room traffic.
+//! Optional private relay for short-lived Jam audio chunks. Separate from room traffic.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -26,11 +26,12 @@ pub fn routes(config: &Config) -> Router {
     if !config.jam_audio || !matches!(config.access, Access::Key(_)) {
         return Router::new();
     }
-    let relay = Relay { access: config.access.clone(), cache: Mutex::new(Cache::new(CAPACITY)) };
+    let relay = Relay { music: config.music.clone(), access: config.access.clone(), cache: Mutex::new(Cache::new(CAPACITY)) };
     Router::new().route("/jam-audio", any(handle)).with_state(Arc::new(relay))
 }
 
 struct Relay {
+    music: Option<Arc<crate::music::Music>>,
     access: Access,
     cache: Mutex<Cache>,
 }
@@ -45,7 +46,14 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 async fn handle(State(relay): State<Arc<Relay>>, request: Request) -> Response {
     let response = match *request.method() {
         Method::OPTIONS => StatusCode::NO_CONTENT.into_response(),
-        Method::GET if !request.headers().contains_key(header::AUTHORIZATION) => VERSION.into_response(),
+        Method::GET if !request.headers().contains_key(header::AUTHORIZATION) => {
+            let mut probe = VERSION.into_response();
+            if relay.music.is_some() {
+                probe.headers_mut().insert("x-nori-jam-source", "fetch-v1".parse().unwrap());
+                probe.headers_mut().insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, "X-Nori-Jam-Source".parse().unwrap());
+            }
+            probe
+        }
         Method::GET => {
             let ticket = bearer(request.headers());
             let bytes = ticket.and_then(|ticket| relay.cache.lock().unwrap().get(ticket, Instant::now()));
@@ -55,6 +63,7 @@ async fn handle(State(relay): State<Arc<Relay>>, request: Request) -> Response {
             }
         }
         Method::POST if !relay.access.admits(bearer(request.headers())) => (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")]).into_response(),
+        Method::POST if request.headers().get(header::CONTENT_TYPE).is_some_and(|v| v == "application/json") => fetch(relay, request).await.into_response(),
         Method::POST => upload(relay, request).await.into_response(),
         _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
     };
@@ -71,6 +80,33 @@ async fn handle(State(relay): State<Arc<Relay>>, request: Request) -> Response {
         .into_response()
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fetch {
+    kind: String,
+    servers: Vec<String>,
+    id: String,
+    start: u64,
+}
+
+// Only a private writer can name a track. The supplied profile addresses are for
+// matching only. The operator fixes every outbound destination at startup.
+async fn fetch(relay: Arc<Relay>, request: Request) -> Result<impl IntoResponse, StatusCode> {
+    let music = relay.music.as_ref().ok_or(StatusCode::UNSUPPORTED_MEDIA_TYPE)?;
+    let body = timeout(Duration::from_secs(5), to_bytes(request.into_body(), 8192))
+        .await
+        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    let fetch: Fetch = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if !(1..=2).contains(&fetch.servers.len()) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let budget = relay.cache.lock().unwrap().reserve(CHUNK).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let (bytes, total) = music.fetch(&fetch.kind, &fetch.servers, &fetch.id, fetch.start).await.ok_or(StatusCode::BAD_GATEWAY)?;
+    let ticket = store(&relay, &bytes, budget)?;
+    Ok((StatusCode::CREATED, [(header::CONTENT_TYPE, "application/json")], serde_json::json!({ "ticket": ticket, "total": total }).to_string()))
+}
+
 async fn upload(relay: Arc<Relay>, request: Request) -> Result<(StatusCode, String), StatusCode> {
     if !request.headers().get(header::CONTENT_TYPE).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(BINARY.as_bytes())) {
         return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -83,7 +119,7 @@ async fn upload(relay: Arc<Relay>, request: Request) -> Result<(StatusCode, Stri
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
     // Reserve before reading so even simultaneous uploads stay within the budget.
-    let mut budget = relay.cache.lock().unwrap().reserve(max).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let budget = relay.cache.lock().unwrap().reserve(max).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let body = timeout(Duration::from_secs(15), to_bytes(request.into_body(), max))
         .await
         .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
@@ -91,9 +127,13 @@ async fn upload(relay: Arc<Relay>, request: Request) -> Result<(StatusCode, Stri
     if body.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    // Chunked uploads may have reserved more than they used.
+    Ok((StatusCode::CREATED, store(&relay, &body, budget)?))
+}
+
+fn store(relay: &Arc<Relay>, body: &[u8], mut budget: OwnedSemaphorePermit) -> Result<String, StatusCode> {
+    // Short reads and chunked uploads may have reserved more than they used.
     drop(budget.split(budget.num_permits() - charge(body.len())));
-    let bytes = Bytes::from_owner(Stored { bytes: body.as_ref().into(), _budget: budget });
+    let bytes = Bytes::from_owner(Stored { bytes: body.into(), _budget: budget });
     let mut random = [0; 32];
     getrandom::fill(&mut random).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let ticket: String = random.iter().map(|b| format!("{b:02x}")).collect();
@@ -103,7 +143,7 @@ async fn upload(relay: Arc<Relay>, request: Request) -> Result<(StatusCode, Stri
         cache.expiring = true;
         tokio::spawn(expire(relay.clone()));
     }
-    Ok((StatusCode::CREATED, ticket))
+    Ok(ticket)
 }
 
 // Charge even a one-byte chunk a slot so a private writer cannot fill memory with ticket metadata.
@@ -294,6 +334,79 @@ mod tests {
         assert_eq!(exchange(addr, "GET", &post, &[]).await.0, 404);
         assert_eq!(exchange(addr, "GET", "Authorization: Basic bad\r\n", &[]).await.0, 404);
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn private_writers_can_authorize_a_range_but_a_read_ticket_cannot() {
+        let (mut config, access) = private(true);
+        let post = format!(
+            "Content-Type: application/json
+Authorization: Bearer {access}
+"
+        );
+        let body = br#"{"kind":"subsonic","servers":["https://music.example/library"],"id":"s1","start":4}"#;
+        let (addr, server) = listen(&config).await;
+        assert_eq!(exchange(addr, "POST", &post, body).await.0, 415);
+        assert!(!exchange(addr, "GET", "", &[]).await.1.contains("x-nori-jam-source"));
+        server.abort();
+
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", upstream.local_addr().unwrap());
+        config.music = crate::music::Music::from_env(|name| match name {
+            "NORI_SYNC_MUSIC_URL" => Some(base.clone()),
+            "NORI_SYNC_MUSIC_PUBLIC_URL" => Some("https://music.example/library/".into()),
+            "NORI_SYNC_MUSIC_USER" => Some("listener".into()),
+            "NORI_SYNC_MUSIC_PASSWORD" => Some("server-only".into()),
+            _ => None,
+        })
+        .unwrap()
+        .map(Arc::new);
+        let app = Router::new().route(
+            "/rest/stream",
+            axum::routing::get(|headers: HeaderMap| async move {
+                assert_eq!(headers[header::RANGE], "bytes=4-262147");
+                (StatusCode::PARTIAL_CONTENT, [(header::CONTENT_TYPE, "audio/flac"), (header::CONTENT_RANGE, "bytes 4-7/8")], "part")
+            }),
+        );
+        let music = tokio::spawn(async move { axum::serve(upstream, app).await.unwrap() });
+        let (addr, server) = listen(&config).await;
+        let (_, headers, probe) = exchange(addr, "GET", "", &[]).await;
+        assert_eq!(probe, VERSION.as_bytes());
+        assert!(headers.contains("x-nori-jam-source: fetch-v1"));
+        assert!(headers.contains("access-control-expose-headers: x-nori-jam-source"));
+        assert_eq!(
+            exchange(
+                addr,
+                "POST",
+                "Content-Type: application/json
+",
+                body
+            )
+            .await
+            .0,
+            401
+        );
+        assert_eq!(exchange(addr, "POST", &post, &vec![0; 8193]).await.0, 413);
+        assert_eq!(exchange(addr, "POST", &post, b"{}").await.0, 400);
+        let wrong = br#"{"kind":"subsonic","servers":["https://music.example/other"],"id":"s1","start":4}"#;
+        assert_eq!(exchange(addr, "POST", &post, wrong).await.0, 502);
+        let (status, _, reply) = exchange(addr, "POST", &post, body).await;
+        assert_eq!(status, 201);
+        let reply: serde_json::Value = serde_json::from_slice(&reply).unwrap();
+        let ticket = reply["ticket"].as_str().unwrap();
+        assert_eq!(ticket.len(), 64);
+        assert_eq!(reply, serde_json::json!({"ticket":ticket, "total":8}));
+        let read = format!(
+            "Authorization: Bearer {ticket}
+Content-Type: application/json
+"
+        );
+        assert_eq!(exchange(addr, "POST", &read, body).await.0, 401);
+        for _ in 0..2 {
+            assert_eq!(exchange(addr, "GET", &read, &[]).await.2, b"part");
+        }
+        server.abort();
+        music.abort();
     }
 
     #[test]
