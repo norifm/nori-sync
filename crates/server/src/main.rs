@@ -4,6 +4,7 @@
 mod audio;
 mod config;
 mod connection;
+mod music;
 mod rooms;
 mod store;
 

@@ -382,6 +382,28 @@ unsupported.
 | `GET` with `Authorization: Bearer <ticket>` | 200, the original bytes as `application/octet-stream`. A malformed, unknown, evicted or expired ticket returns 404 |
 | `OPTIONS` | 204. CORS allows any origin, methods `GET, POST, OPTIONS` and headers `Authorization, Content-Type`, without cookies |
 
+When a music account is configured, the probe also returns `X-Nori-Jam-Source: fetch-v1`
+and exposes it to CORS. Older clients can continue to upload encrypted data.
+
+A private writer may then send `POST` with the same access header and `Content-Type: application/json`.
+The body is at most 8,192 bytes. For example,
+
+```json
+{"kind":"subsonic","servers":["https://music.example.com"],"id":"123","start":0}
+```
+
+The host checks membership, listening permission and the queue sequence. It supplies the
+track ID and one or two profile base URLs. The server matches the kind (`subsonic` or
+`jellyfin`) and at least one base, including its path, against the configured service or alias.
+Only the configured upstream receives requests. The server reads original audio starting at
+the unsigned byte offset, up to 262,144 bytes, under a four-second deadline.
+
+Success returns 201 and JSON with `ticket` (same format as an upload) and `total` (file size
+in bytes). The ticket reads the original audio, so use HTTPS. No encryption key accompanies
+this ticket in the host’s private reply. A missing music configuration returns 415, malformed
+JSON or invalid fields return 400, and mismatches or failed upstream reads return 502.
+The host can fall back to an encrypted upload. A ticket never authorizes a POST.
+
 When audio is enabled, the default frame limit for an authenticated Jam connection is 2,400
 per minute. Guests and other rooms keep their normal limits. An explicit
 `NORI_SYNC_FRAMES_PER_MINUTE` applies to every connection.
@@ -397,7 +419,7 @@ server cannot allocate space or issue a ticket, it returns 503.
 
 There is one in-memory budget of 32 MiB for all Jams, including uploads and outstanding reads.
 Each chunk costs at least 16 KiB against it. The oldest chunks are evicted first. A ticket expires
-45 seconds after upload, even if read repeatedly. No room membership or room storage is involved.
+45 seconds after storage, even if read repeatedly. No room membership or room storage is involved.
 A restart discards every chunk.
 
 ## Other paths

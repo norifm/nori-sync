@@ -22,6 +22,7 @@ pub struct Config {
     pub jam_writer_limits: Limits,
     pub access: Access,
     pub jam_audio: bool,
+    pub music: Option<std::sync::Arc<crate::music::Music>>,
     /// How long a jam's member may be silent before the server asks whether it is still there.
     pub quiet: Duration,
     /// Frames larger than this end the connection before a room sees them.
@@ -59,6 +60,7 @@ impl Config {
             jam_writer_limits,
             access,
             jam_audio,
+            music: if jam_audio { crate::music::Music::from_env(&var)?.map(std::sync::Arc::new) } else { None },
         })
     }
 }

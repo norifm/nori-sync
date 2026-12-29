@@ -8,7 +8,7 @@ them.
 The server keeps rooms. Each room passes messages between its members, answers time requests, and can
 keep one encrypted copy of a group's profiles. It also serves the pages that a jam invite and a share
 link open. The public relay never carries music. On a private self-hosted server you can
-[enable encrypted Jam audio](#relay-jam-audio) as a fallback.
+[enable Jam audio](#relay-jam-audio) as a fallback.
 
 [PROTOCOL.md](PROTOCOL.md) is the full protocol, enough to write a client.
 
@@ -129,9 +129,10 @@ A full queue closes the connection. A socket write times out after 15 seconds.
 
 ### Relay Jam audio
 
-Use this fallback when a listener cannot fetch a song from the music server. It costs upload
-bandwidth on the host and outgoing bandwidth on your sync server for each download. The public
-relay and Cloudflare Worker do not offer it.
+Use this fallback when a listener cannot play a song with their own account or a share.
+By default the host uploads encrypted audio. To save host bandwidth, you can also
+[configure a music account](#fetch-from-your-music-server). The sync server sends a copy to
+each listener. The public relay and Cloudflare Worker have no audio endpoint.
 
 1. [Make the server private](#keep-it-to-your-devices). Keep the auth key on your own devices.
 2. In your Compose file, add both settings under the `nori-sync` service, replacing the example
@@ -159,12 +160,47 @@ share an upload. With audio enabled, Jam connections authenticated with the serv
 2,400 frames per minute by default. Guests keep the usual 240. Setting
 `NORI_SYNC_FRAMES_PER_MINUTE` overrides both limits. Keep room for playback updates and seeks.
 
-Only devices with server access can upload. Guests receive a separate read ticket for each
-encrypted chunk. Anyone with a ticket can fetch that ciphertext until it expires. The server
+Only devices with server access can authorize audio. Guests receive a separate read ticket for
+each chunk. Anyone with a ticket can fetch that chunk until it expires. The server
 sees transfer timing, sizes and connecting addresses. It keeps up to 32 MiB of chunks in RAM.
 Chunks expire after 45 seconds and can disappear sooner under load or on restart. A busy server
 can refuse uploads. Remove `NORI_SYNC_JAM_AUDIO` and restart to disable the route and clear all
 tickets. The same check then returns HTTP 404.
+
+### Fetch from your music server
+
+To keep the host’s phone out of the audio path, enable [Jam audio](#relay-jam-audio) above
+and add these settings under the same service’s `environment`. Set `MUSIC_USER` and
+`MUSIC_PASSWORD` in your deployment environment. Keep them out of source control.
+
+```yaml
+NORI_SYNC_MUSIC_URL: "https://music.example.com"
+NORI_SYNC_MUSIC_USER: "${MUSIC_USER:?set MUSIC_USER}"
+NORI_SYNC_MUSIC_PASSWORD: "${MUSIC_PASSWORD:?set MUSIC_PASSWORD}"
+```
+
+- For Navidrome, Gonic and other Subsonic servers, use the base URL without `/rest`.
+  For Jellyfin, also set `NORI_SYNC_MUSIC_KIND: "jellyfin"`.
+- If the relay uses `http://navidrome:4533` on a private Docker network, put that address
+  in `NORI_SYNC_MUSIC_URL` and set `NORI_SYNC_MUSIC_PUBLIC_URL` to the address in the
+  host’s music profile. Include any path prefix. Use HTTPS across untrusted networks.
+- You can use your own login. Prefer a restricted account with access to the music you
+  want to share. **Anyone with the private sync key can request tracks as that account.**
+  Reserve the key for trusted devices. Listeners need only the Jam invite.
+
+Run `docker compose up -d --build` and check `curl -si https://sync.example.com/jam-audio`.
+The header `X-Nori-Jam-Source: fetch-v1` means the relay is configured. Login happens on the
+first matching request. To verify playback, use a listener without its own login, a usable
+share or a LAN route. The music server should receive range requests from the relay. Keep
+query strings and authorization headers out of logs.
+
+The host must stay connected. It authorizes each new range for an admitted listener. The relay
+receives the profile addresses, track ID and offset, reads up to 256 KiB from the configured
+server and returns a ticket to the host. The listener uses that ticket over HTTPS. The relay
+can read this audio. Guests receive neither the music login nor the sync key.
+
+If the profile differs, sign-in fails or the server cannot serve the range, the host can still
+upload encrypted audio. Remove the `NORI_SYNC_MUSIC_*` settings and restart to use only uploads.
 
 ## Deploy to Cloudflare
 
