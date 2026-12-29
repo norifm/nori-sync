@@ -19,6 +19,7 @@ pub struct Config {
     /// Writes a line for each event a room handles, for the conformance suite.
     pub debug_events: bool,
     pub limits: Limits,
+    pub jam_writer_limits: Limits,
     pub access: Access,
     pub jam_audio: bool,
     /// How long a jam's member may be silent before the server asks whether it is still there.
@@ -37,6 +38,12 @@ impl Config {
         if jam_audio && !matches!(access, Access::Key(_)) {
             return Err("NORI_SYNC_JAM_AUDIO=true requires NORI_SYNC_AUTH_HASH".into());
         }
+        // Each listener needs its own sealed reply for each 256 KiB range.
+        // Leave an explicit operator limit and unauthenticated listeners alone.
+        let mut jam_writer_limits = limits.clone();
+        if jam_audio && var("NORI_SYNC_FRAMES_PER_MINUTE").is_none() {
+            jam_writer_limits.frames_per_minute = 2_400;
+        }
         let quiet = parse("NORI_SYNC_QUIET_SECONDS", "100").trim().parse().ok().filter(|s| (1..=86_400).contains(s));
         Ok(Config {
             bind: parse("NORI_SYNC_BIND", "0.0.0.0").parse().map_err(|_| "NORI_SYNC_BIND is not an IP address")?,
@@ -49,6 +56,7 @@ impl Config {
             quiet: Duration::from_secs(quiet.ok_or("NORI_SYNC_QUIET_SECONDS is not a number of seconds from 1 to 86400")?),
             max_websocket_message: limits.largest_frame().max(1 << 20),
             limits,
+            jam_writer_limits,
             access,
             jam_audio,
         })

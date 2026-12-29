@@ -154,6 +154,11 @@ relay and Cloudflare Worker do not offer it.
    curl -fsS https://sync.example.com/jam-audio
    ```
 
+The host sends a private reply for each listener and each 256 KiB range, even when listeners
+share an upload. With audio enabled, Jam connections authenticated with the server key get
+2,400 frames per minute by default. Guests keep the usual 240. Setting
+`NORI_SYNC_FRAMES_PER_MINUTE` overrides both limits. Keep room for playback updates and seeks.
+
 Only devices with server access can upload. Guests receive a separate read ticket for each
 encrypted chunk. Anyone with a ticket can fetch that ciphertext until it expires. The server
 sees transfer timing, sizes and connecting addresses. It keeps up to 32 MiB of chunks in RAM.

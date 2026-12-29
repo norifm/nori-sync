@@ -99,6 +99,7 @@ struct Conn {
     // Keep the reservation until the socket finishes writing, including a stalled write.
     bytes: Arc<Semaphore>,
     member: Option<Member>,
+    jam_writer: bool,
 }
 
 #[derive(Default)]
@@ -131,6 +132,7 @@ pub struct Rooms {
     rooms: HashMap<RoomKey, RoomState>,
     alarms: BTreeSet<(i64, RoomKey)>,
     limits: Limits,
+    jam_writer_limits: Limits,
     folder: Folder,
     openers: Openers,
     counts: Arc<Counts>,
@@ -244,7 +246,16 @@ impl Rooms {
         }
         counts.rooms.store(rooms.len() as u64, Relaxed);
         let openers = Openers { hasher: RandomState::new(), minute_start: 0, opened: HashMap::new() };
-        Ok(Rooms { rooms, alarms, limits: config.limits.clone(), folder, openers, counts, debug_events: config.debug_events })
+        Ok(Rooms {
+            rooms,
+            alarms,
+            limits: config.limits.clone(),
+            jam_writer_limits: config.jam_writer_limits.clone(),
+            folder,
+            openers,
+            counts,
+            debug_events: config.debug_events,
+        })
     }
 
     pub async fn run(mut self, mut inbox: mpsc::Receiver<Event>) {
@@ -294,10 +305,15 @@ impl Rooms {
                 }
                 // A frame-count limit alone can pin 256 MiB in a single socket's queue.
                 let budget = self.limits.largest_frame().clamp(4 << 20, Semaphore::MAX_PERMITS);
-                here.state.conns.push(Conn { id: conn, out: Some(out), bytes: Arc::new(Semaphore::new(budget)), member: None });
-                Room::new(&mut here, &self.limits).join(conn, kind, &address, ours).await;
+                let jam_writer = kind == Kind::Jam && ours;
+                here.state.conns.push(Conn { id: conn, out: Some(out), bytes: Arc::new(Semaphore::new(budget)), member: None, jam_writer });
+                let limits = if jam_writer { &self.jam_writer_limits } else { &self.limits };
+                Room::new(&mut here, limits).join(conn, kind, &address, ours).await;
             }
-            Event::Frame { conn, data, .. } => Room::new(&mut here, &self.limits).frame(conn, &data).await,
+            Event::Frame { conn, data, .. } => {
+                let limits = if here.conn(conn).is_some_and(|c| c.jam_writer) { &self.jam_writer_limits } else { &self.limits };
+                Room::new(&mut here, limits).frame(conn, &data).await;
+            }
             Event::Text { conn, .. } => Room::new(&mut here, &self.limits).text(conn),
             Event::Closed { conn, .. } => {
                 self.counts.connections.fetch_sub(1, Relaxed);

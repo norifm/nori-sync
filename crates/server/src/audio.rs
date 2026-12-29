@@ -219,6 +219,17 @@ mod tests {
     async fn only_private_servers_can_opt_in() {
         let public = Config::from_env(|_| None).unwrap();
         let (off, _) = private(false);
+        assert_eq!(off.jam_writer_limits, off.limits);
+        let (on, _) = private(true);
+        assert_eq!((on.jam_writer_limits.frames_per_minute, on.limits.frames_per_minute), (2400, 240));
+        let custom = Config::from_env(|name| match name {
+            "NORI_SYNC_AUTH_HASH" => Some(AuthKey::new(|| 5).setting().split_once('=').unwrap().1.into()),
+            "NORI_SYNC_JAM_AUDIO" => Some("true".into()),
+            "NORI_SYNC_FRAMES_PER_MINUTE" => Some("600".into()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(custom.jam_writer_limits.frames_per_minute, 600);
         for config in [public, off] {
             let (addr, server) = listen(&config).await;
             for method in ["GET", "POST", "OPTIONS"] {

@@ -382,6 +382,10 @@ unsupported.
 | `GET` with `Authorization: Bearer <ticket>` | 200, the original bytes as `application/octet-stream`. A malformed, unknown, evicted or expired ticket returns 404 |
 | `OPTIONS` | 204. CORS allows any origin, methods `GET, POST, OPTIONS` and headers `Authorization, Content-Type`, without cookies |
 
+When audio is enabled, the default frame limit for an authenticated Jam connection is 2,400
+per minute. Guests and other rooms keep their normal limits. An explicit
+`NORI_SYNC_FRAMES_PER_MINUTE` applies to every connection.
+
 The writer uses the [private server access value](#a-private-server) from the WebSocket handshake.
 Never put the access value or ticket in this endpoint's URL. Send only the ticket to listeners
 through the encrypted Jam connection. A ticket authorizes repeated reads of just its chunk.
