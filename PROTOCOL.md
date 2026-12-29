@@ -1,7 +1,8 @@
 # The nori sync protocol, version 3
 
 This page is the whole contract between a client and a nori sync server. A client written from it alone
-works with both shells: the Cloudflare Worker and the self-hosted program.
+can use either shell, the Cloudflare Worker or the self-hosted program. The optional
+[Jam audio endpoint](#jam-audio) is exclusive to private self-hosted servers.
 
 The server keeps rooms. Members of a room send each other opaque binary payloads through it. The server
 never looks inside a payload, stores none and replays none. It also answers time requests, keeps one
@@ -365,6 +366,39 @@ shows that the link is incomplete.
 
 An app that receives the link opens the item when its library holds one with that id and name, and
 otherwise opens `u` in the browser or says the item is not in the library.
+
+## Jam audio
+
+This optional HTTP endpoint is independent of the version 3 WebSocket protocol. Clients append
+`/jam-audio` to the sync server base URL, keeping its path prefix. A self-hosted server exposes
+it only with `NORI_SYNC_JAM_AUDIO=true` and a valid `NORI_SYNC_AUTH_HASH`. Enabling it without
+private access is a startup error. Treat a missing endpoint or an unexpected probe response as
+unsupported.
+
+| Request | Response |
+|---|---|
+| `GET` without `Authorization` | 200, plain text `nori-jam-audio-v1` with no newline |
+| `POST` with `Authorization: Bearer <access>`, `Content-Type: application/octet-stream` and 1 to 263,168 opaque encrypted bytes | 201, a fresh random 32-byte read ticket encoded as 64 lowercase hex digits, plain text with no newline |
+| `GET` with `Authorization: Bearer <ticket>` | 200, the original bytes as `application/octet-stream`. A malformed, unknown, evicted or expired ticket returns 404 |
+| `OPTIONS` | 204. CORS allows any origin, methods `GET, POST, OPTIONS` and headers `Authorization, Content-Type`, without cookies |
+
+When audio is enabled, the default frame limit for an authenticated Jam connection is 2,400
+per minute. Guests and other rooms keep their normal limits. An explicit
+`NORI_SYNC_FRAMES_PER_MINUTE` applies to every connection.
+
+The writer uses the [private server access value](#a-private-server) from the WebSocket handshake.
+Never put the access value or ticket in this endpoint's URL. Send only the ticket to listeners
+through the encrypted Jam connection. A ticket authorizes repeated reads of just its chunk.
+All responses from this endpoint have `Cache-Control: no-store`.
+
+A missing or invalid writer credential returns 401. Wrong media type returns 415, an empty body
+400, and an oversized body 413. A stalled upload times out after 15 seconds with 408. If the
+server cannot allocate space or issue a ticket, it returns 503.
+
+There is one in-memory budget of 32 MiB for all Jams, including uploads and outstanding reads.
+Each chunk costs at least 16 KiB against it. The oldest chunks are evicted first. A ticket expires
+45 seconds after upload, even if read repeatedly. No room membership or room storage is involved.
+A restart discards every chunk.
 
 ## Other paths
 
